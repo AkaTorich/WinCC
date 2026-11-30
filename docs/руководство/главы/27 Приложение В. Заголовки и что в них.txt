@@ -66,6 +66,8 @@
 : `sys/types.h` | типы `dev_t`, `ino_t`, `off_t`, `mode_t`, `ssize_t`, `pid_t`, `time_t` | —
 : `process.h` | потоки `_beginthreadex`, `_beginthread`, `_endthreadex`; `_getpid`; запуск программ `_spawnv`, `_spawnvp`, `_spawnl`, `_spawnlp`, `_execv`, `_execvp`, `_execl`, `_execlp`, ожидание `_cwait`; режимы `_P_WAIT`, `_P_NOWAIT`, `_P_OVERLAY`, `_P_DETACH` | 19
 : `malloc.h` | память стека `_alloca`, `alloca`, `_malloca`, `_freea`; выровненная память `_aligned_malloc`, `_aligned_free`; `_msize`, `_expand`; подключает `stdlib.h` | 4
+: `memory.h` | функции `mem…` из `string.h` и две свои Microsoft: `_memicmp` (сравнить, не глядя на регистр латинских букв) и `_memccpy` | 1
+: `strsafe.h` | безопасные строки Microsoft — копировать, дописывать, печатать и мерить в буфер известного размера, никогда не за его край и всегда с нулём в конце: `StringCchCopy`, `StringCchCopyN`, `StringCchCat`, `StringCchCatN`, `StringCchPrintf`, `StringCchVPrintf`, `StringCchLength`, их варианты `Cb` (размер в байтах) и `Ex` (флаги `STRSAFE_…`), у каждой пара `A` и `W`. Не влезло — `STRSAFE_E_INSUFFICIENT_BUFFER`, строка обрезана; нулевой размер или нет нуля в буфере — `STRSAFE_E_INVALID_PARAMETER`. Как и у Microsoft, функции живут в самом заголовке, без DLL | 42
 : `intrin.h` | встроенные функции Microsoft — отдельные команды процессора: `__cpuid`, `__rdtsc`, `_BitScanForward`, `__popcnt`, `_byteswap_ulong`, `_rotl`, `_umul128`, `_InterlockedIncrement`, `__readgsqword`… | 10
 : `sal.h` | пометки параметров Microsoft `_In_`, `_Out_`, `_Inout_`… — все пустые; подключается из `windows.h` | —
 
@@ -118,7 +120,7 @@
 
 := Файл | DLL | Функций | Что в нём
 : `win\types.h` | — | — | типы (`DWORD`, `HANDLE`, `HWND`, `LPSTR`…), `RECT`, `POINT`, `SYSTEMTIME`, `GUID`, макросы, коды ошибок
-: `win\kernel32.h` | kernel32, библиотека WinCC | 226 | процессы, потоки, файлы, память, время, кодировки, консоль, DLL, папки Windows и System32; права доступа к файлам, потокам, событиям, мьютексам, семафорам и разделам памяти; атомарные `Interlocked…` — из библиотеки WinCC
+: `win\kernel32.h` | kernel32, библиотека WinCC | 227 | процессы, потоки, файлы, память, время, кодировки, консоль, DLL, папки Windows и System32; права доступа к файлам, потокам, событиям, мьютексам, семафорам и разделам памяти; атомарные `Interlocked…` — из библиотеки WinCC
 : `win\user32.h` | user32 | 254 | окна, сообщения, элементы, меню, мышь, клавиатура, таймеры, буфер обмена
 : `win\gdi32.h` | gdi32, user32 | 105 | рисование GDI, текст, картинки, области; 11 из них — переходники WinCC
 : `win\comdlg32.h` | comdlg32 | 9 | диалоги «Открыть», «Сохранить», выбор цвета и шрифта
@@ -126,7 +128,7 @@
 : `win\advapi32.h` | advapi32 | 21 | реестр, имя пользователя
 : `win\except.h` | kernel32 | 13 | исключения: коды, `EXCEPTION_RECORD`, `CONTEXT`, `EXCEPTION_POINTERS`, `RaiseException`, обработчики всей программы
 : `win\image.h` | — | — | заголовки файла .exe и .dll: `IMAGE_DOS_HEADER`, `IMAGE_NT_HEADERS64`, `IMAGE_SECTION_HEADER`, `IMAGE_EXPORT_DIRECTORY`, `IMAGE_FIRST_SECTION`, номера каталогов `IMAGE_DIRECTORY_ENTRY_…`
-: всего | | 659 |
+: всего | | 660 |
 
 Строк `#define` в этих файлах 1475 — константы и макросы, из них 851 — в `user32.h`: сообщения `WM_`, стили `WS_` и `ES_`, коды клавиш `VK_`, флаги `MB_`, `SW_`, `MF_`.
 
@@ -256,6 +258,7 @@ A-функции берут UTF-8, когда в программе есть м�
 := Заголовок | Что в нём | Функций | DLL
 : `commdlg.h` | только подключает `windows.h`: диалоги уже там | — | comdlg32
 : `shellapi.h` | только подключает `windows.h`: shell32 уже там | — | shell32
+: `winuser.h` | только подключает `windows.h`: окна, сообщения и элементы user32 уже там | — | user32
 : `shlobj.h` | только подключает `windows.h`: выбор папки `SHBrowseForFolder`, `BROWSEINFO`, `ITEMIDLIST`, `BIF_…`, `BFFM_…`, `CSIDL_…` уже там | — | shell32
 : `windowsx.h` | 48 макросов-обёрток над сообщениями | — | —
 : `tchar.h` | `TCHAR`, `_T`, `_tmain` и имена функций Си для обеих кодировок | — | —
@@ -263,6 +266,15 @@ A-функции берут UTF-8, когда в программе есть м�
 : `mmsystem.h` | звук и точный таймер | 7 | winmm
 : `gdiplus.h` | GDI+ для Си: плоские функции `gdiplus.dll` | 183 | gdiplus
 : `ntdll.h` | родной слой Windows под kernel32: функции `Nt…`, `Rtl…`, `Ldr…` и их структуры | 107 | ntdll
+: `tlhelp32.h` | снимок процессов, потоков, модулей и куч: `CreateToolhelp32Snapshot`, `Process32First`… | 16 | kernel32
+: `psapi.h` | процессы, их модули и память, драйверы: `EnumProcesses`, `GetModuleBaseName`, `GetProcessMemoryInfo`… | 26 | kernel32
+: `wtsapi32.h` | сеансы пользователей: кто вошёл, где, в каком состоянии; их процессы; извещения о входе, выходе, блокировке | 26 | wtsapi32
+: `shlwapi.h` | пути, адреса, строки, реестр одним вызовом, типы файлов: `PathCombine`, `UrlEscape`, `StrStrI`, `SHGetValue`, `AssocQueryString`… | 201 | shlwapi
+: `urlmon.h` | скачать по адресу одним вызовом: `URLDownloadToFile`; тип данных по первым байтам `FindMimeFromData` | 11 | urlmon
+: `wininet.h` | HTTP, HTTPS и FTP через WinINet — с прокси, куками и кэшем пользователя | 81 | wininet
+: `wincrypt.h` | CryptoAPI: хеши, шифры, ключи, случайные байты; Base64 и hex; DPAPI (`CryptProtectData`); сертификаты и их хранилища | 61 | advapi32, crypt32
+
+Каждый заголовок сам называет свою DLL — ни ключа `-l`, ни `#pragma` не нужно. `psapi.h`, как в Windows SDK, ведёт имена к функциям `K32…` из kernel32: `EnumProcesses` — это `K32EnumProcesses`, и `psapi.dll` программе не нужна. `wininet.h` и `winhttp.h` (а с ним и `net.h`) в один файл не подключаются: одни и те же имена (`HINTERNET`, `URL_COMPONENTS`, `INTERNET_SCHEME_…`) у них значат разное — так же и в Windows SDK; wcc на такое отвечает ошибкой с объяснением. Структуры и числа этих заголовков сверены с настоящими заголовками Microsoft (`tests\winabi\abi.ps1`), каждая функция — с экспортами своей DLL, вызовы проверены на живой системе (`tests\win_sys.c`).
 
 ### windowsx.h
 
@@ -416,6 +428,6 @@ Microsoft описывает лишь часть этих структур. Ос
 := Заголовок | Чем заменить
 : `unistd.h` | имена POSIX из `io.h` (`open`, `read`, `write`, `close`, `access`, `unlink`), `direct.h` (`chdir`, `getcwd`, `rmdir`) и `process.h` (`getpid`)
 : `winternl.h`, `ntstatus.h` | `ntdll.h`: в нём то же и больше
-: `shlwapi.h`, `dwmapi.h`, `psapi.h`, `tlhelp32.h` и другие заголовки Windows | своё объявление нужных функций и `#pragma comment(lib, "имя")` — глава 11
+: `dwmapi.h`, `iphlpapi.h`, `setupapi.h` и другие заголовки Windows | своё объявление нужных функций и `#pragma comment(lib, "имя")` — глава 11
 : `objbase.h` и заголовки COM | функции `ole32` объявляются сами; интерфейсы COM описываются вручную
 : `xmmintrin.h`, `emmintrin.h`, `immintrin.h` и другие заголовки SSE и AVX с типом `__m128` | вставки на ассемблере: команды SSE и AVX ассемблер WinCC понимает (глава 8)

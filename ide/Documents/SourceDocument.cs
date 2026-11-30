@@ -96,6 +96,14 @@ namespace WinCC.Documents
             UpdateHeader();
         }
 
+        /// <summary>Файл переименован или перенесён на диске: вкладка смотрит на новое место, правки остаются.</summary>
+        public void MoveTo(string path)
+        {
+            Path = System.IO.Path.GetFullPath(path);
+            Editor.FileFolder = System.IO.Path.GetDirectoryName(Path);
+            UpdateHeader();
+        }
+
         public bool IsSamePath(string path)
         {
             return Path != null && string.Equals(Path, System.IO.Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);

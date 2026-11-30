@@ -45,7 +45,7 @@ namespace WinCC
             HintNewButton.Click += (s, e) => NewFileByKind();
             OpenButton.Click += (s, e) => OpenFiles();
             HintOpenButton.Click += (s, e) => OpenFiles();
-            SaveButton.Click += (s, e) => SaveCurrent(false);
+            SaveButton.Click += (s, e) => SaveAll();
             BuildButton.Click += (s, e) => StartBuild(false);
             RunButton.Click += (s, e) => StartBuild(true);
             HelpButton.Click += (s, e) => OpenManual();
@@ -113,7 +113,7 @@ namespace WinCC
             EmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             Docs.Visibility = empty ? Visibility.Hidden : Visibility.Visible;
             bool buildable = (!empty || project != null) && !building && !Debugging;
-            SaveButton.IsEnabled = !empty && !building;
+            SaveButton.IsEnabled = (!empty || project != null) && !building;
             BuildButton.IsEnabled = buildable;
             RunButton.IsEnabled = buildable;
             if (!Debugging) DebugButton.IsEnabled = buildable;
@@ -176,7 +176,7 @@ namespace WinCC
             if (DebugKey(mods, key)) { }
             else if (mods == ModifierKeys.Control && key == Key.N) NewFileByKind();
             else if (mods == ModifierKeys.Control && key == Key.O) OpenFiles();
-            else if (mods == ModifierKeys.Control && key == Key.S) SaveCurrent(false);
+            else if (mods == ModifierKeys.Control && key == Key.S) SaveAll();
             else if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.S) SaveCurrent(true);
             else if (mods == ModifierKeys.Control && (key == Key.W || key == Key.F4)) { if (Current != null) CloseDocument(Current); }
             else if (mods == ModifierKeys.None && key == Key.F7) StartBuild(false);

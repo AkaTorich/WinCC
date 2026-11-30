@@ -67,7 +67,8 @@ namespace WinCC
             Add("New", "New", "Новый");
             Add("OpenTip", "Open file (Ctrl+O)", "Открыть файл (Ctrl+O)");
             Add("Open", "Open", "Открыть");
-            Add("SaveTip", "Save (Ctrl+S), Save as — Ctrl+Shift+S", "Сохранить (Ctrl+S), сохранить как — Ctrl+Shift+S");
+            Add("SaveTip", "Save (Ctrl+S): with a project open — the project and all changed files; Save as — Ctrl+Shift+S",
+                           "Сохранить (Ctrl+S): с открытым проектом — проект и все изменённые файлы; сохранить как — Ctrl+Shift+S");
             Add("Save", "Save", "Сохранить");
             Add("BuildTip", "Build (F7)", "Собрать (F7)");
             Add("Build", "Build", "Собрать");
@@ -230,6 +231,10 @@ namespace WinCC
             Add("GroupOther", "Other", "Прочие");
             Add("MissingOnDisk", "Missing on disk: {0}", "Файла нет на диске: {0}");
             Add("RemoveFromProject", "Remove from project", "Убрать из проекта");
+            Add("Rename", "Rename", "Переименовать");
+            Add("RenameBadName", "A file name cannot contain \\ / : * ? \" < > |", "В имени файла не может быть \\ / : * ? \" < > |");
+            Add("RenameExists", "There is already a file with this name:\n{0}", "Файл с таким именем уже есть:\n{0}");
+            Add("CannotRenameFile", "Could not rename the file:\n{0}\n\n{1}", "Не удалось переименовать файл:\n{0}\n\n{1}");
             Add("AddFolderTip", "Add a folder with its subfolders", "Добавить папку с вложенными папками");
             Add("AddFolderTitle", "Add a folder to the project", "Добавить папку в проект");
             Add("FolderNoFiles", "There are no C files, headers, assembler files or resources in this folder:\n{0}",

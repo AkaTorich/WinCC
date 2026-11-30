@@ -94,6 +94,19 @@ namespace WinCC
             if (Current != null) SaveDocument(Current, saveAs);
         }
 
+        /// <summary>«Сохранить» (кнопка и Ctrl+S): с открытым проектом — текущий файл, все изменённые файлы и сам проект;
+        /// без проекта — текущий файл.</summary>
+        void SaveAll()
+        {
+            if (project == null) { SaveCurrent(false); return; }
+            var doc = Current;
+            if (doc != null && (doc.IsModified || doc.IsUntitled) && !SaveDocument(doc, false)) return;
+            foreach (var other in Documents.Where(d => d != doc && d.IsModified && !d.IsUntitled).ToList())
+                if (!SaveDocument(other, false)) return;
+            SaveProject();
+            UpdateStatus();
+        }
+
         /// <summary>Сохранить; у нового файла (или по saveAs) — спросить, куда. false — пользователь отказался или не вышло.</summary>
         bool SaveDocument(SourceDocument doc, bool saveAs)
         {

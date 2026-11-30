@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -26,6 +27,7 @@ namespace WinCC
         {
             ProjectSide.OpenFileRequested += OpenProjectFile;
             ProjectSide.RemoveFileRequested += RemoveFromProject;
+            ProjectSide.RenameFileRequested += RenameProjectFile;
             ProjectSide.FilesDropped += OnProjectDrop;
             ProjectSide.AddFilesRequested += AddFilesToProject;
             ProjectSide.AddFolderRequested += AddFolderToProject;
@@ -329,6 +331,61 @@ namespace WinCC
         {
             if (project == null) return;
             if (project.Remove(path) && SaveProject()) ProjectSide.Refresh();
+        }
+
+        /// <summary>Переименовать файл проекта в той же папке: на диске, в списке проекта (место в порядке сборки
+        /// то же), у открытой вкладки (несохранённые правки остаются) и у точек останова.</summary>
+        void RenameProjectFile(string path, string name)
+        {
+            if (project == null) return;
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                ThemedMessageBox.Show(this, Loc.T("RenameBadName"), Loc.T("Rename"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                ProjectSide.Refresh();
+                return;
+            }
+            string target = Path.Combine(Path.GetDirectoryName(path), name);
+            bool caseOnly = string.Equals(target, path, StringComparison.OrdinalIgnoreCase);
+            if (!caseOnly && (File.Exists(target) || Directory.Exists(target) || project.Contains(target)))
+            {
+                ThemedMessageBox.Show(this, Loc.F("RenameExists", target), Loc.T("Rename"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                ProjectSide.Refresh();
+                return;
+            }
+            try
+            {
+                if (caseOnly)
+                {
+                    // только регистр букв: Windows считает это тем же именем — через временное
+                    string temp = path + ".rename-" + Guid.NewGuid().ToString("N");
+                    File.Move(path, temp);
+                    File.Move(temp, target);
+                }
+                else File.Move(path, target);
+            }
+            catch (Exception ex)
+            {
+                ThemedMessageBox.Show(this, Loc.F("CannotRenameFile", path, ex.Message), Loc.T("Rename"), MessageBoxButton.OK, MessageBoxImage.Error);
+                ProjectSide.Refresh();
+                return;
+            }
+
+            int i = project.IndexOf(path);
+            if (i >= 0) project.Files[i] = project.Relative(target);
+            SaveProject();
+
+            var doc = Documents.FirstOrDefault(d => d.IsSamePath(path));
+            if (doc != null) doc.MoveTo(target);
+            SortedSet<int> lines;
+            if (breakpoints.TryGetValue(path, out lines))
+            {
+                breakpoints.Remove(path);
+                breakpoints[target] = lines;
+                if (engine != null) engine.SetBreakpoints(AllBreakpoints());
+            }
+
+            ProjectSide.Refresh();
+            UpdateStatus();
         }
 
         void EditProjectProperties()

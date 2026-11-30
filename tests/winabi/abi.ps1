@@ -40,13 +40,33 @@ foreach ($h in "ntdll.h", "win\kernel32.h") {
 $lines += "    return 0;", "}"
 [IO.File]::WriteAllLines((Join-Path $out "ntconsts.c"), $lines)
 
+# moreconsts.c: the numbers of tlhelp32.h, psapi.h, wtsapi32.h, shlwapi.h, urlmon.h, wininet.h, wincrypt.h,
+# strsafe.h and the E_ codes of win\types.h (not the names that lead to functions, not text)
+$more = "tlhelp32.h", "psapi.h", "wtsapi32.h", "shlwapi.h", "urlmon.h", "wininet.h", "wincrypt.h", "strsafe.h"
+$lines = @("#include <windows.h>") + ($more | ForEach-Object { "#include <$_>" }) + @("#include <stdio.h>",
+           "#define P(n) printf(""%-56s %lld\n"", #n, (long long)(n))", "int main(void)", "{")
+foreach ($h in $more + "win\types.h") {
+    foreach ($l in Get-Content (Join-Path $root "include\$h") -Encoding UTF8) {
+        if ($l -cnotmatch '^#define ([A-Z_][A-Z0-9_]*)[ \t]+(.+)$') { continue }
+        $name = $Matches[1]; $value = $Matches[2].Trim()
+        if ($h -eq "win\types.h" -and $name -cnotmatch '^E_') { continue }
+        # not text, not the names of functions, not the W names of types (PROCESSENTRY32 -> PROCESSENTRY32W with UNICODE)
+        if ($value -cmatch '"|__AW|^\{|^[A-Za-z_]\w*[a-z]\w*$|^K32|^MS_\w+_[AW]$' -or $value -ceq ($name + "W")) { continue }
+        $lines += "    P($name);"
+    }
+}
+$lines += "    return 0;", "}"
+[IO.File]::WriteAllLines((Join-Path $out "moreconsts.c"), $lines)
+
 $progs = @(
     @{ src = (Join-Path $here "sizes.c"); libs = "user32.lib" },
     @{ src = (Join-Path $here "net.c"); libs = "ws2_32.lib winhttp.lib" },
     @{ src = (Join-Path $out "consts.c"); libs = "ws2_32.lib winhttp.lib" },
     @{ src = (Join-Path $here "bits.c"); libs = "" },
     @{ src = (Join-Path $here "nt.c"); libs = "" },
-    @{ src = (Join-Path $out "ntconsts.c"); libs = "" }
+    @{ src = (Join-Path $out "ntconsts.c"); libs = "" },
+    @{ src = (Join-Path $here "more.c"); libs = "" },
+    @{ src = (Join-Path $out "moreconsts.c"); libs = "" }
 )
 $bad = 0; $count = 0
 foreach ($p in $progs) {

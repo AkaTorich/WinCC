@@ -344,6 +344,7 @@ void GetSystemTimeAsFileTime(LPFILETIME t);
 BOOL FileTimeToSystemTime(const FILETIME *f, LPSYSTEMTIME t);
 BOOL SystemTimeToFileTime(const SYSTEMTIME *t, LPFILETIME f);
 BOOL FileTimeToLocalFileTime(const FILETIME *f, LPFILETIME local);
+LONG CompareFileTime(const FILETIME *a, const FILETIME *b);          // -1 a earlier, 0 the same, 1 a later
 void GetSystemInfo(LPSYSTEM_INFO info);
 BOOL GlobalMemoryStatusEx(LPMEMORYSTATUSEX m);
 BOOL Beep(DWORD freq, DWORD ms);

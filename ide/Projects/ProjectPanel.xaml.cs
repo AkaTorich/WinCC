@@ -22,6 +22,8 @@ namespace WinCC.Projects
 
         public event Action<string> OpenFileRequested;
         public event Action<string> RemoveFileRequested;
+        /// <summary>Переименовать файл: его полный путь и новое имя (без папки), как его ввели.</summary>
+        public event Action<string, string> RenameFileRequested;
         public event Action<string[]> FilesDropped;
         public event Action AddFilesRequested;
         public event Action AddFolderRequested;
@@ -94,7 +96,10 @@ namespace WinCC.Projects
         {
             activeFile = path;
             foreach (var item in FileItems())
-                ((TextBlock)((StackPanel)item.Header).Children[1]).FontWeight = IsActive(item.Tag as string) ? FontWeights.SemiBold : FontWeights.Normal;
+            {
+                var label = ((StackPanel)item.Header).Children[1] as TextBlock;     // у переименовываемого там поле ввода
+                if (label != null) label.FontWeight = IsActive(item.Tag as string) ? FontWeights.SemiBold : FontWeights.Normal;
+            }
         }
 
         public void SetRecent(IEnumerable<string> paths)
@@ -155,7 +160,7 @@ namespace WinCC.Projects
                 bool exists = File.Exists(full);
                 var item = new TreeViewItem { Header = Row(exists ? icon : IconKind.Warning, Path.GetFileName(f), exists), Tag = full };
                 item.ToolTip = exists ? full : Loc.F("MissingOnDisk", full);
-                item.ContextMenu = FileMenu(full);
+                item.ContextMenu = FileMenu(item, full, exists);
                 FolderItem(group, folders, FolderOf(f)).Items.Add(item);
             }
             Tree.Items.Add(group);
@@ -221,10 +226,16 @@ namespace WinCC.Projects
             return row;
         }
 
-        ContextMenu FileMenu(string full)
+        ContextMenu FileMenu(TreeViewItem item, string full, bool exists)
         {
             var menu = new ContextMenu();
             menu.Items.Add(MakeItem(Loc.T("Open"), IconKind.FolderOpen, () => OpenFileRequested?.Invoke(full)));
+            // после того как меню закроется и вернёт фокус дереву — иначе поле сразу потеряет фокус
+            var rename = MakeItem(Loc.T("Rename"), IconKind.Edit,
+                () => Dispatcher.BeginInvoke(new Action(() => BeginRename(item)), System.Windows.Threading.DispatcherPriority.ContextIdle));
+            rename.InputGestureText = "F2";
+            rename.IsEnabled = exists;
+            menu.Items.Add(rename);
             menu.Items.Add(MakeItem(Loc.T("RemoveFromProject"), IconKind.Minus, () => RemoveFileRequested?.Invoke(full)));
             menu.Items.Add(new Separator());
             menu.Items.Add(MakeItem(Loc.T("ShowInFolder"), IconKind.Folder, () => ShowInFolder(full)));
@@ -250,6 +261,7 @@ namespace WinCC.Projects
 
         void Tree_KeyDown(object sender, KeyEventArgs e)
         {
+            if (e.OriginalSource is TextBox) return;     // имя правится: Delete стирает букву, а не убирает файл
             var item = Tree.SelectedItem as TreeViewItem;
             var folder = item != null ? item.Tag as FolderNode : null;
             if (folder != null && e.Key == Key.Delete) { e.Handled = true; RemoveFolderRequested?.Invoke(folder.FullPath); return; }
@@ -257,6 +269,49 @@ namespace WinCC.Projects
             if (path == null) return;
             if (e.Key == Key.Enter) { e.Handled = true; OpenFileRequested?.Invoke(path); }
             else if (e.Key == Key.Delete) { e.Handled = true; RemoveFileRequested?.Invoke(path); }
+            else if (e.Key == Key.F2 && File.Exists(path)) { e.Handled = true; BeginRename(item); }
+        }
+
+        /// <summary>Имя файла в дереве становится полем ввода, выделено имя без расширения.
+        /// Enter или уход с поля — переименовать, Esc — оставить как было.</summary>
+        void BeginRename(TreeViewItem item)
+        {
+            string full = item.Tag as string;
+            var row = item.Header as StackPanel;
+            if (full == null || row == null || !(row.Children[1] is TextBlock)) return;
+            var label = (TextBlock)row.Children[1];
+            string name = Path.GetFileName(full);
+            var box = new TextBox { Text = name, MinWidth = 120, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(2, 0, 2, 0) };
+            bool done = false;
+            Action<bool> finish = apply =>
+            {
+                if (done) return;
+                done = true;
+                string typed = box.Text.Trim();
+                // место в панели сначала освободить: занятое WPF заменить не даёт
+                row.Children.Remove(box);
+                row.Children.Insert(1, label);
+                // само переименование — после события фокуса: оно перестраивает дерево и может показать сообщение
+                if (apply && typed.Length > 0 && typed != name)
+                    Dispatcher.BeginInvoke(new Action(() => RenameFileRequested?.Invoke(full, typed)));
+                else Tree.Focus();
+            };
+            box.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter) { e.Handled = true; finish(true); }
+                else if (e.Key == Key.Escape) { e.Handled = true; finish(false); }
+            };
+            box.MouseDoubleClick += (s, e) => e.Handled = true;
+            row.Children.Remove(label);
+            row.Children.Insert(1, box);
+            box.Loaded += (s, e) =>
+            {
+                box.Focus();
+                int dot = name.LastIndexOf('.');
+                box.Select(0, dot > 0 ? dot : name.Length);
+                // уход с поля — переименовать; слушать только после того, как поле получило фокус
+                box.LostKeyboardFocus += (s2, e2) => finish(true);
+            };
         }
 
         bool IsActive(string path)
