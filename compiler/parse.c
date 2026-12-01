@@ -12,6 +12,7 @@ typedef struct VarScope {
 typedef struct ScopeEntry ScopeEntry;
 struct ScopeEntry {
     ScopeEntry *next;
+    ScopeEntry *hnext;          // the same bucket of the scope's table
     char *name;
     int len;
     VarScope *vs;
@@ -20,16 +21,23 @@ struct ScopeEntry {
 typedef struct TagEntry TagEntry;
 struct TagEntry {
     TagEntry *next;
+    TagEntry *hnext;
     char *name;
     int len;
     Type *ty;
 };
 
+// A scope with many names (the file scope after windows.h: tens of thousands) finds them by
+// a table of buckets; a small one by its list
+#define SCOPE_BUCKETS 8192
 typedef struct Scope Scope;
 struct Scope {
     Scope *next;
     ScopeEntry *vars;
     TagEntry *tags;
+    ScopeEntry **vh;
+    TagEntry **th;
+    int nv, nt;
 };
 
 typedef struct {
@@ -113,9 +121,34 @@ static int hidden(Obj *var)
 
 // Statics of different sources with one name get names of their own in the
 // assembly ("name.2"); a name every source sees keeps its own.
+// every global by the name it was made with: link_name and find_extern_func look only at
+// those of one name (the program and the headers of Windows have tens of thousands)
+typedef struct GName GName;
+struct GName { GName *next; Obj *obj; };
+static GName **g_gnames;
+
+static unsigned name_hash(const char *s, int len);
+
+static void note_gname(Obj *var)
+{
+    if (!g_gnames)
+        g_gnames = cc_alloc(sizeof(GName *) * SCOPE_BUCKETS);
+    GName *n = cc_alloc(sizeof(GName));
+    unsigned h = name_hash(var->name, cc_strlen(var->name));
+    n->obj = var;
+    n->next = g_gnames[h];
+    g_gnames[h] = n;
+}
+
+static GName *gnames_of(const char *name)
+{
+    return g_gnames ? g_gnames[name_hash(name, cc_strlen(name))] : 0;
+}
+
 static void link_name(Obj *var)
 {
-    for (Obj *g = g_globals; g; g = g->next) {
+    for (GName *gn = gnames_of(var->name); gn; gn = gn->next) {
+        Obj *g = gn->obj;
         if (g == var || !cc_streq(g->name, var->name))
             continue;
         if (g->unit && g->unit != var->unit)
@@ -222,10 +255,25 @@ static void leave_scope(void)
     g_scope = g_scope->next;
 }
 
+static unsigned name_hash(const char *s, int len)
+{
+    unsigned h = 2166136261u;
+    for (int i = 0; i < len; i++)
+        h = (h ^ (unsigned char)s[i]) * 16777619u;
+    return h & (SCOPE_BUCKETS - 1);
+}
+
+// the first entry of a scope that may have this name: its bucket, or its whole list
+static ScopeEntry *scope_vars(Scope *sc, const char *name, int len)
+{
+    return sc->vh ? sc->vh[name_hash(name, len)] : sc->vars;
+}
+#define NEXT_VAR(sc, e) ((sc)->vh ? (e)->hnext : (e)->next)
+
 static VarScope *find_var(Token *tok)
 {
     for (Scope *sc = g_scope; sc; sc = sc->next)
-        for (ScopeEntry *e = sc->vars; e; e = e->next)
+        for (ScopeEntry *e = scope_vars(sc, tok->loc, tok->len); e; e = NEXT_VAR(sc, e))
             if (e->len == tok->len && cc_strneq(e->name, tok->loc, tok->len) && !hidden(e->vs->var))
                 return e->vs;
     return 0;
@@ -234,7 +282,8 @@ static VarScope *find_var(Token *tok)
 static Type *find_tag(Token *tok)
 {
     for (Scope *sc = g_scope; sc; sc = sc->next)
-        for (TagEntry *e = sc->tags; e; e = e->next)
+        for (TagEntry *e = sc->th ? sc->th[name_hash(tok->loc, tok->len)] : sc->tags; e;
+             e = sc->th ? e->hnext : e->next)
             if (e->len == tok->len && cc_strneq(e->name, tok->loc, tok->len))
                 return e->ty;
     return 0;
@@ -249,6 +298,22 @@ static VarScope *push_scope(char *name)
     e->vs = vs;
     e->next = g_scope->vars;
     g_scope->vars = e;
+    Scope *sc = g_scope;
+    if (sc->vh) {
+        unsigned h = name_hash(name, e->len);
+        e->hnext = sc->vh[h];
+        sc->vh[h] = e;
+    } else if (++sc->nv == 64) {
+        // many names here: the table, its chains newest first as the list is
+        sc->vh = cc_alloc(sizeof(ScopeEntry *) * SCOPE_BUCKETS);
+        for (ScopeEntry *p = sc->vars; p; p = p->next) {
+            ScopeEntry **pp = &sc->vh[name_hash(p->name, p->len)];
+            while (*pp)
+                pp = &(*pp)->hnext;
+            p->hnext = 0;
+            *pp = p;
+        }
+    }
     return vs;
 }
 
@@ -260,6 +325,21 @@ static void push_tag_scope(Token *tok, Type *ty)
     e->ty = ty;
     e->next = g_scope->tags;
     g_scope->tags = e;
+    Scope *sc = g_scope;
+    if (sc->th) {
+        unsigned h = name_hash(e->name, e->len);
+        e->hnext = sc->th[h];
+        sc->th[h] = e;
+    } else if (++sc->nt == 64) {
+        sc->th = cc_alloc(sizeof(TagEntry *) * SCOPE_BUCKETS);
+        for (TagEntry *p = sc->tags; p; p = p->next) {
+            TagEntry **pp = &sc->th[name_hash(p->name, p->len)];
+            while (*pp)
+                pp = &(*pp)->hnext;
+            p->hnext = 0;
+            *pp = p;
+        }
+    }
 }
 
 static Obj *new_var(char *name, Type *ty)
@@ -288,6 +368,7 @@ static Obj *new_gvar(char *name, Type *ty)
     var->is_static = 1;
     var->is_definition = 1;
     g_globals = var;
+    note_gname(var);
     return var;
 }
 
@@ -2576,6 +2657,21 @@ static void struct_members(Token **rest, Token *tok, Type *ty)
 static Type *struct_union_decl(Token **rest, Token *tok, TypeKind kind)
 {
     Token *tag = 0;
+    // struct __declspec(align(16)) _M128A {...}, struct __declspec(uuid("...")) IFoo: align counts, the rest says nothing
+    int decl_align = 0;
+    while (cc_equal(tok, "__declspec") && cc_equal(tok->next, "(")) {
+        tok = tok->next->next;
+        if (cc_equal(tok, "align") && cc_equal(tok->next, "(")) {
+            Token *n = tok->next->next;
+            decl_align = (int)eval(conditional(&n, n));
+        }
+        for (int depth = 1; depth > 0; tok = tok->next) {
+            if (tok->kind == TK_EOF)
+                cc_error_tok(tok, "не закрыта скобка __declspec(");
+            if (cc_equal(tok, "(")) depth++;
+            else if (cc_equal(tok, ")")) depth--;
+        }
+    }
     if (tok->kind == TK_IDENT) {
         tag = tok;
         tok = tok->next;
@@ -2595,11 +2691,13 @@ static Type *struct_union_decl(Token **rest, Token *tok, TypeKind kind)
     Type *ty = struct_type();
     ty->kind = kind;
     ty->pack = g_pack;
+    ty->decl_align = decl_align;
     struct_members(rest, tok, ty);
 
     if (tag) {
         // complete an earlier forward declaration in this scope
-        for (TagEntry *e = g_scope->tags; e; e = e->next) {
+        Scope *sc = g_scope;
+        for (TagEntry *e = sc->th ? sc->th[name_hash(tag->loc, tag->len)] : sc->tags; e; e = sc->th ? e->hnext : e->next) {
             if (e->len == tag->len && cc_strneq(e->name, tag->loc, tag->len)) {
                 Type *old = e->ty;
                 ty->origin = 0;
@@ -2673,6 +2771,8 @@ static Type *struct_decl(Token **rest, Token *tok)
     }
     if (unit)
         offset = unit_offset + unit;
+    if (ty->align < ty->decl_align)
+        ty->align = ty->decl_align;
     ty->size = align_to(offset, ty->align);
     return ty;
 }
@@ -2692,6 +2792,8 @@ static Type *union_decl(Token **rest, Token *tok)
         if (ty->size < m->ty->size)
             ty->size = m->ty->size;
     }
+    if (ty->align < ty->decl_align)
+        ty->align = ty->decl_align;
     ty->size = align_to(ty->size, ty->align);
     return ty;
 }
@@ -2965,7 +3067,9 @@ static Node *primary(Token **rest, Token *tok)
     if (tok->kind == TK_IDENT && cc_equal(tok->next, "(") && cc_equal(tok->next->next, ")") &&
         (cc_equal(tok, "GetExceptionCode") || cc_equal(tok, "_exception_code") ||
          cc_equal(tok, "GetExceptionInformation") || cc_equal(tok, "_exception_info") ||
-         cc_equal(tok, "AbnormalTermination") || cc_equal(tok, "_abnormal_termination")) && !find_var(tok)) {
+         cc_equal(tok, "AbnormalTermination") || cc_equal(tok, "_abnormal_termination")) &&
+        (!find_var(tok) || (find_var(tok)->var && find_var(tok)->var->is_function &&
+                            !find_var(tok)->var->is_definition))) {     // excpt.h only declares them
         *rest = tok->next->next->next;
         int info = cc_equal(tok, "GetExceptionInformation") || cc_equal(tok, "_exception_info");
         int abn = cc_equal(tok, "AbnormalTermination") || cc_equal(tok, "_abnormal_termination");
@@ -3054,6 +3158,8 @@ static Node *primary(Token **rest, Token *tok)
     if (tok->kind == TK_NUM) {
         if (tok->too_wide)
             cc_error_tok(tok, "символ не помещается в wchar_t (16 бит в Windows): возьмите U''");
+        if (tok->bad_num)
+            cc_error_tok(tok, "неверное число");
         Node *node;
         if (tok->num_ty && is_flonum(tok->num_ty)) {
             node = new_node(ND_NUM, tok);
@@ -3119,7 +3225,7 @@ static Obj *find_func(char *name)
     Scope *sc = g_scope;
     while (sc->next)
         sc = sc->next;
-    for (ScopeEntry *e = sc->vars; e; e = e->next)
+    for (ScopeEntry *e = scope_vars(sc, name, cc_strlen(name)); e; e = NEXT_VAR(sc, e))
         if (cc_streq(e->name, name) && e->vs->var && e->vs->var->is_function && !hidden(e->vs->var))
             return e->vs->var;
     return 0;
@@ -3131,7 +3237,7 @@ static Obj *find_global_var(char *name)
     Scope *sc = g_scope;
     while (sc->next)
         sc = sc->next;
-    for (ScopeEntry *e = sc->vars; e; e = e->next)
+    for (ScopeEntry *e = scope_vars(sc, name, cc_strlen(name)); e; e = NEXT_VAR(sc, e))
         if (cc_streq(e->name, name) && e->vs->var && !e->vs->var->is_function && !hidden(e->vs->var))
             return e->vs->var;
     return 0;
@@ -3140,9 +3246,9 @@ static Obj *find_global_var(char *name)
 // A function with external linkage declared by an earlier source.
 static Obj *find_extern_func(char *name)
 {
-    for (Obj *g = g_globals; g; g = g->next)
-        if (g->is_function && !g->unit && cc_streq(g->name, name))
-            return g;
+    for (GName *gn = gnames_of(name); gn; gn = gn->next)
+        if (gn->obj->is_function && !gn->obj->unit && cc_streq(gn->obj->name, name))
+            return gn->obj;
     return 0;
 }
 
@@ -3210,6 +3316,11 @@ static Token *function(Token *tok, Type *basety, VarAttr *attr)
         push_scope(name)->var = fn;
         g_scope = saved;
     }
+    // a static or inline body (winnt.h has many) in a source when another source already gave its
+    // body: each source has its own copy (link_name gives it a name of its own)
+    if (fn && fn->is_definition && is_static && cc_equal(tok, "{") && fn->body && fn->body->tok &&
+        fn->body->tok->unit != g_unit)
+        fn = 0;
     // a prototype here keeps the type of a body in another source
     int keep_type = fn && fn->is_definition && !cc_equal(tok, "{") && fn->tok && fn->tok->unit != g_unit;
     if (fn) {
@@ -3241,6 +3352,8 @@ static Token *function(Token *tok, Type *basety, VarAttr *attr)
         fn->is_export = 1;
     if (attr->is_naked)
         fn->is_naked = 1;
+    if (attr->is_inline && cc_equal(tok, "{"))
+        fn->is_inline = 1;
 
     if (cc_consume(&tok, tok, ";"))
         return tok;
@@ -3300,7 +3413,7 @@ static Token *global_variable(Token *tok, Type *basety, VarAttr *attr)
             cc_error_tok(ty->name, "имя %s уже занято функцией", get_ident(ty->name));
         Obj *var = new_gvar(get_ident(ty->name), ty);
         var->tok = ty->name;
-        var->is_definition = !attr->is_extern;
+        var->is_definition = !attr->is_extern || cc_equal(tok, "=");    // extern int x = 1; defines it (C11 6.9.2)
         var->is_static = attr->is_static;
         var->unit = attr->is_static ? unit_of(ty->name) : 0;
         var->is_tls = attr->is_tls;
@@ -3361,6 +3474,9 @@ static void begin_file_scope(void)
     g_global_scope.next = 0;
     g_global_scope.vars = 0;
     g_global_scope.tags = 0;
+    g_global_scope.vh = 0;
+    g_global_scope.th = 0;
+    g_global_scope.nv = g_global_scope.nt = 0;
     g_scope = &g_global_scope;
 
     // DyOS built-in typedefs
@@ -3382,6 +3498,7 @@ static void begin_file_scope(void)
 Obj *cc_parse(Token *tok)
 {
     g_globals = 0;
+    g_gnames = 0;
     g_locals = 0;
     g_current_fn = 0;
     g_gotos = g_labels = 0;

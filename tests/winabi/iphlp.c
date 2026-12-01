@@ -1,0 +1,73 @@
+// The structures of iphlpapi.h, icmpapi.h and the headers they take (iptypes.h, ipexport.h,
+// ifdef.h, ipmib.h, ifmib.h, tcpmib.h, udpmib.h, iprtrmib.h): built by MSVC with the real
+// headers and by WinCC with its own, the two lists must be the same (abi.ps1).
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <iphlpapi.h>
+#include <icmpapi.h>
+#include <stdio.h>
+#include <stddef.h>
+
+#define S(t) printf("%-56s %4d\n", #t, (int)sizeof(t))
+#define O(t, m) printf("%-56s %4d\n", #t "." #m, (int)offsetof(t, m))
+#define V(e) printf("%-56s %lld\n", #e, (long long)(e))
+
+int main(void)
+{
+    S(SOCKET_ADDRESS); O(SOCKET_ADDRESS, iSockaddrLength); S(SOCKET_ADDRESS_LIST); O(SOCKET_ADDRESS_LIST, Address);
+    S(NET_LUID); S(IF_INDEX); S(IFTYPE); S(IF_OPER_STATUS); S(NET_IF_COMPARTMENT_ID); S(NET_IF_NETWORK_GUID);
+
+    S(IP_OPTION_INFORMATION); O(IP_OPTION_INFORMATION, OptionsData);
+    S(ICMP_ECHO_REPLY); O(ICMP_ECHO_REPLY, RoundTripTime); O(ICMP_ECHO_REPLY, DataSize); O(ICMP_ECHO_REPLY, Data);
+    O(ICMP_ECHO_REPLY, Options);
+    S(IPV6_ADDRESS_EX); O(IPV6_ADDRESS_EX, sin6_flowinfo); O(IPV6_ADDRESS_EX, sin6_addr); O(IPV6_ADDRESS_EX, sin6_scope_id);
+    S(ICMPV6_ECHO_REPLY); O(ICMPV6_ECHO_REPLY, Status); O(ICMPV6_ECHO_REPLY, RoundTripTime);
+    S(IP_ADAPTER_INDEX_MAP); S(IP_INTERFACE_INFO); O(IP_INTERFACE_INFO, Adapter);
+
+    S(IP_ADDRESS_STRING); S(IP_ADDR_STRING); O(IP_ADDR_STRING, IpMask); O(IP_ADDR_STRING, Context);
+    S(IP_ADAPTER_INFO); O(IP_ADAPTER_INFO, AdapterName); O(IP_ADAPTER_INFO, Description); O(IP_ADAPTER_INFO, Address);
+    O(IP_ADAPTER_INFO, Index); O(IP_ADAPTER_INFO, IpAddressList); O(IP_ADAPTER_INFO, GatewayList);
+    O(IP_ADAPTER_INFO, HaveWins); O(IP_ADAPTER_INFO, LeaseObtained); O(IP_ADAPTER_INFO, LeaseExpires);
+    S(IP_ADAPTER_UNICAST_ADDRESS); O(IP_ADAPTER_UNICAST_ADDRESS, Next); O(IP_ADAPTER_UNICAST_ADDRESS, Address);
+    O(IP_ADAPTER_UNICAST_ADDRESS, PrefixOrigin); O(IP_ADAPTER_UNICAST_ADDRESS, DadState);
+    O(IP_ADAPTER_UNICAST_ADDRESS, LeaseLifetime); O(IP_ADAPTER_UNICAST_ADDRESS, OnLinkPrefixLength);
+    S(IP_ADAPTER_ANYCAST_ADDRESS); S(IP_ADAPTER_MULTICAST_ADDRESS); S(IP_ADAPTER_DNS_SERVER_ADDRESS);
+    S(IP_ADAPTER_WINS_SERVER_ADDRESS); S(IP_ADAPTER_GATEWAY_ADDRESS); S(IP_ADAPTER_PREFIX); O(IP_ADAPTER_PREFIX, PrefixLength);
+    S(IP_ADAPTER_DNS_SUFFIX);
+    S(IP_ADAPTER_ADDRESSES); O(IP_ADAPTER_ADDRESSES, IfIndex); O(IP_ADAPTER_ADDRESSES, AdapterName);
+    O(IP_ADAPTER_ADDRESSES, FirstUnicastAddress); O(IP_ADAPTER_ADDRESSES, DnsSuffix); O(IP_ADAPTER_ADDRESSES, FriendlyName);
+    O(IP_ADAPTER_ADDRESSES, PhysicalAddress); O(IP_ADAPTER_ADDRESSES, PhysicalAddressLength); O(IP_ADAPTER_ADDRESSES, Flags);
+    O(IP_ADAPTER_ADDRESSES, Mtu); O(IP_ADAPTER_ADDRESSES, IfType); O(IP_ADAPTER_ADDRESSES, OperStatus);
+    O(IP_ADAPTER_ADDRESSES, ZoneIndices); O(IP_ADAPTER_ADDRESSES, FirstPrefix); O(IP_ADAPTER_ADDRESSES, TransmitLinkSpeed);
+    O(IP_ADAPTER_ADDRESSES, FirstGatewayAddress); O(IP_ADAPTER_ADDRESSES, Luid); O(IP_ADAPTER_ADDRESSES, Dhcpv4Server);
+    O(IP_ADAPTER_ADDRESSES, NetworkGuid); O(IP_ADAPTER_ADDRESSES, TunnelType); O(IP_ADAPTER_ADDRESSES, Dhcpv6ClientDuid);
+    O(IP_ADAPTER_ADDRESSES, Dhcpv6Iaid); O(IP_ADAPTER_ADDRESSES, FirstDnsSuffix);
+    S(IP_PER_ADAPTER_INFO); O(IP_PER_ADAPTER_INFO, DnsServerList);
+    S(FIXED_INFO); O(FIXED_INFO, DomainName); O(FIXED_INFO, DnsServerList); O(FIXED_INFO, ScopeId); O(FIXED_INFO, EnableDns);
+    S(IP_INTERFACE_NAME_INFO); O(IP_INTERFACE_NAME_INFO, DeviceGuid);
+
+    S(MIB_IFROW); O(MIB_IFROW, dwIndex); O(MIB_IFROW, bPhysAddr); O(MIB_IFROW, dwOperStatus); O(MIB_IFROW, dwOutQLen);
+    O(MIB_IFROW, bDescr); S(MIB_IFTABLE);
+    S(MIB_IPADDRROW); O(MIB_IPADDRROW, wType); S(MIB_IPADDRTABLE);
+    S(MIB_IPFORWARDROW); O(MIB_IPFORWARDROW, dwForwardIfIndex); O(MIB_IPFORWARDROW, dwForwardProto);
+    O(MIB_IPFORWARDROW, dwForwardMetric5); S(MIB_IPFORWARDTABLE);
+    S(MIB_IPNETROW); O(MIB_IPNETROW, bPhysAddr); O(MIB_IPNETROW, dwAddr); O(MIB_IPNETROW, dwType); S(MIB_IPNETTABLE);
+    S(MIB_IPSTATS); O(MIB_IPSTATS, dwNumRoutes);
+    S(MIB_TCPROW); S(MIB_TCPTABLE); S(MIB_TCPROW2); O(MIB_TCPROW2, dwOffloadState);
+    S(MIB_TCPROW_OWNER_PID); O(MIB_TCPROW_OWNER_PID, dwOwningPid); S(MIB_TCPTABLE_OWNER_PID); O(MIB_TCPTABLE_OWNER_PID, table);
+    S(MIB_TCPROW_OWNER_MODULE); O(MIB_TCPROW_OWNER_MODULE, liCreateTimestamp); O(MIB_TCPROW_OWNER_MODULE, OwningModuleInfo);
+    S(MIB_TCP6ROW); O(MIB_TCP6ROW, RemoteAddr); O(MIB_TCP6ROW, dwRemotePort);
+    S(MIB_TCP6ROW_OWNER_PID); O(MIB_TCP6ROW_OWNER_PID, dwState); O(MIB_TCP6ROW_OWNER_PID, dwOwningPid);
+    S(MIB_TCPSTATS); O(MIB_TCPSTATS, dwNumConns);
+    S(MIB_UDPROW); S(MIB_UDPROW_OWNER_PID); S(MIB_UDPTABLE_OWNER_PID); S(MIB_UDPROW_OWNER_MODULE);
+    O(MIB_UDPROW_OWNER_MODULE, dwFlags); O(MIB_UDPROW_OWNER_MODULE, OwningModuleInfo);
+    S(MIB_UDP6ROW); S(MIB_UDP6ROW_OWNER_PID); O(MIB_UDP6ROW_OWNER_PID, dwOwningPid); S(MIB_UDPSTATS);
+    S(TCPIP_OWNER_MODULE_BASIC_INFO);
+
+    V(IfOperStatusUp); V(IfOperStatusLowerLayerDown); V(IpPrefixOriginDhcp); V(IpSuffixOriginRandom); V(IpDadStatePreferred);
+    V(TUNNEL_TYPE_IPHTTPS); V(NET_IF_CONNECTION_DEMAND); V(MIB_TCP_STATE_LISTEN); V(MIB_TCP_STATE_DELETE_TCB);
+    V(TCP_TABLE_OWNER_PID_ALL); V(TCP_TABLE_OWNER_MODULE_ALL); V(UDP_TABLE_OWNER_PID); V(MIB_IPROUTE_TYPE_INDIRECT);
+    V(MIB_IPNET_TYPE_STATIC); V(MIB_IPPROTO_NT_STATIC_NON_DOD); V(IF_OPER_STATUS_OPERATIONAL); V(MIB_IP_NOT_FORWARDING);
+    return 0;
+}

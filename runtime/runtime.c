@@ -1630,6 +1630,33 @@ int rt_snprintf(char *buf, size_t cap, const char *fmt, ...)
     return n;
 }
 
+// _vsnprintf, _snprintf as Microsoft's: what fits goes in, a NUL only if there is room for it;
+// cut short it gives -1 (strsafe.h and code written for MSVC count on that)
+int rt__vsnprintf(char *buf, size_t cap, const char *fmt, va_list ap)
+{
+    va_list ap2 = ap;
+    int n = rt_vsnprintf(buf, cap, fmt, ap);
+    if (n < 0 || (size_t)n < cap)
+        return n;
+    char *all = rt_malloc((size_t)n + 1);       // the whole text: its first cap bytes, without a NUL
+    if (all) {
+        rt_vsnprintf(all, (size_t)n + 1, fmt, ap2);
+        for (size_t i = 0; i < cap; i++)
+            buf[i] = all[i];
+        rt_free(all);
+    }
+    return (size_t)n == cap ? n : -1;
+}
+
+int rt__snprintf(char *buf, size_t cap, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = rt__vsnprintf(buf, cap, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
 int rt_vsprintf(char *buf, const char *fmt, va_list ap)
 {
     return rt_vsnprintf(buf, (size_t)1 << 30, fmt, ap);
@@ -6035,6 +6062,7 @@ static const CcSymbol g_symbols[] = {
     // stdio.h
     F("printf", rt_printf) F("sprintf", rt_sprintf) F("snprintf", rt_snprintf)
     F("vsnprintf", rt_vsnprintf) F("vsprintf", rt_vsprintf) F("vprintf", rt_vprintf)
+    F("_vsnprintf", rt__vsnprintf) F("_snprintf", rt__snprintf)
     F("fprintf", rt_fprintf) F("vfprintf", rt_vfprintf)
     F("scanf", rt_scanf) F("vscanf", rt_vscanf) F("sscanf", rt_sscanf) F("vsscanf", rt_vsscanf)
     F("fscanf", rt_fscanf) F("vfscanf", rt_vfscanf)

@@ -13,6 +13,8 @@
 #include <shlwapi.h>
 #include <wincrypt.h>
 #include <psapi.h>
+#include <iphlpapi.h>
+#include <icmpapi.h>
 #include <stdio.h>
 #include <process.h>
 #include <strsafe.h>
@@ -425,9 +427,222 @@ static void crypto(void)
     CertCloseStore(store, 0);
 }
 
+// winsvc (windows.h): the services of this computer, read only -- nothing is created, started or stopped
+static SERVICE_STATUS g_status;            // as a service keeps it
+static SERVICE_STATUS_HANDLE g_handle;
+
+static void WINAPI service_main(DWORD argc, LPWSTR *argv) { (void)argc; (void)argv; }
+
+static void services(void)
+{
+    SC_HANDLE scm = OpenSCManagerW(0, 0, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
+    CHECK(scm != 0);
+    SC_HANDLE svc = OpenServiceW(scm, L"EventLog", SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG);
+    CHECK(svc != 0);
+    SERVICE_STATUS_PROCESS sp;
+    DWORD need = 0;
+    CHECK(QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, (LPBYTE)&sp, sizeof(sp), &need));
+    CHECK(sp.dwCurrentState == SERVICE_RUNNING && sp.dwProcessId != 0 && (sp.dwServiceType & SERVICE_WIN32));
+    CHECK(QueryServiceStatus(svc, &g_status) && g_status.dwCurrentState == SERVICE_RUNNING);
+    CHECK(!QueryServiceConfigW(svc, 0, 0, &need) && GetLastError() == ERROR_INSUFFICIENT_BUFFER && need > sizeof(QUERY_SERVICE_CONFIGW));
+    LPQUERY_SERVICE_CONFIGW cfg = malloc(need);
+    CHECK(QueryServiceConfigW(svc, cfg, need, &need));
+    CHECK(cfg->dwStartType == SERVICE_AUTO_START && StrStrIW(cfg->lpBinaryPathName, L"svchost.exe") && cfg->lpDisplayName[0]);
+    BYTE desc[2048];
+    CHECK(QueryServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, desc, sizeof(desc), &need));
+    CHECK(((LPSERVICE_DESCRIPTIONW)desc)->lpDescription && ((LPSERVICE_DESCRIPTIONW)desc)->lpDescription[0]);
+    wchar_t name[256];
+    DWORD chars = 256;
+    CHECK(GetServiceDisplayNameW(scm, L"EventLog", name, &chars) && !wcscmp(name, cfg->lpDisplayName));
+    chars = 256;
+    CHECK(GetServiceKeyNameW(scm, cfg->lpDisplayName, name, &chars) && !_wcsicmp(name, L"EventLog"));
+    free(cfg);
+    CloseServiceHandle(svc);
+
+    // the whole list: EventLog in it, in the same process
+    DWORD count = 0, resume = 0;
+    EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_STATE_ALL, 0, 0, &need, &count, &resume, 0);
+    BYTE *list = malloc(need + 4096);
+    resume = 0;
+    CHECK(EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_STATE_ALL, list, need + 4096, &need, &count, &resume, 0));
+    int found = 0;
+    LPENUM_SERVICE_STATUS_PROCESSW e = (LPENUM_SERVICE_STATUS_PROCESSW)list;
+    for (DWORD i = 0; i < count; i++)
+        if (!_wcsicmp(e[i].lpServiceName, L"EventLog")) { found = 1; CHECK(e[i].ServiceStatusProcess.dwProcessId == sp.dwProcessId); }
+    CHECK(found && count > 20);
+    free(list);
+    CHECK(!OpenServiceW(scm, L"WinCC no such service", SERVICE_QUERY_STATUS) && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST);
+    CloseServiceHandle(scm);
+
+    // a program started by hand, not by Windows as a service: the dispatcher says so
+    SERVICE_TABLE_ENTRYW table[] = { { L"WinCCTest", service_main }, { 0, 0 } };
+    CHECK(!StartServiceCtrlDispatcherW(table) && GetLastError() == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT);
+    CHECK(g_handle == 0);
+}
+
+// iphlpapi.h and icmpapi.h: the network of this computer; its own TCP connection and UDP port are
+// looked for in the tables, 127.0.0.1 and ::1 are pinged
+static void network(void)
+{
+    DWORD pid = GetCurrentProcessId();
+    ULONG size = 0;
+    CHECK(GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_INCLUDE_GATEWAYS, 0, 0, &size) == ERROR_BUFFER_OVERFLOW && size > 0);
+    PIP_ADAPTER_ADDRESSES all = malloc(size);
+    CHECK(GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_INCLUDE_GATEWAYS, 0, all, &size) == NO_ERROR);
+    int adapters = 0, up_with_ip = 0, loopback = 0;
+    IF_INDEX loop_index = 0;
+    for (PIP_ADAPTER_ADDRESSES a = all; a; a = a->Next) {
+        adapters++;
+        CHECK(a->Length >= 376 && a->FriendlyName && a->AdapterName && a->AdapterName[0] == '{');
+        if (a->OperStatus == IfOperStatusUp && a->FirstUnicastAddress) up_with_ip++;
+        for (PIP_ADAPTER_UNICAST_ADDRESS u = a->FirstUnicastAddress; u; u = u->Next) {
+            CHECK(u->Address.lpSockaddr && (u->Address.lpSockaddr->sa_family == AF_INET || u->Address.lpSockaddr->sa_family == AF_INET6));
+            if (u->Address.lpSockaddr->sa_family == AF_INET &&
+                ((sockaddr_in *)u->Address.lpSockaddr)->sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
+                loopback = 1;
+                loop_index = a->IfIndex;
+                CHECK(a->IfType == IF_TYPE_SOFTWARE_LOOPBACK && u->OnLinkPrefixLength == 8);
+            }
+        }
+    }
+    CHECK(adapters > 0 && up_with_ip > 0 && loopback);
+    free(all);
+
+    size = 0;
+    GetAdaptersInfo(0, &size);
+    if (size) {
+        PIP_ADAPTER_INFO info = malloc(size);
+        CHECK(GetAdaptersInfo(info, &size) == NO_ERROR && info->Description[0]);
+        free(info);
+    }
+    size = 0;
+    GetNetworkParams(0, &size);
+    PFIXED_INFO fi = malloc(size);
+    char host[256];
+    CHECK(GetNetworkParams(fi, &size) == NO_ERROR && gethostname(host, sizeof(host)) == 0 && !_stricmp(fi->HostName, host));
+    free(fi);
+    DWORD count = 0;
+    CHECK(GetNumberOfInterfaces(&count) == NO_ERROR && count > 0);
+    MIB_IFROW row;
+    memset(&row, 0, sizeof(row));
+    row.dwIndex = loop_index;
+    CHECK(GetIfEntry(&row) == NO_ERROR && row.dwType == IF_TYPE_SOFTWARE_LOOPBACK);
+    char ifname[256];
+    CHECK(if_indextoname(loop_index, ifname) && if_nametoindex(ifname) == loop_index);
+    DWORD best = 0;
+    CHECK(GetBestInterface(htonl(INADDR_LOOPBACK), &best) == NO_ERROR && best == loop_index);
+
+    size = 0;
+    GetIpAddrTable(0, &size, FALSE);
+    PMIB_IPADDRTABLE at = malloc(size);
+    CHECK(GetIpAddrTable(at, &size, TRUE) == NO_ERROR);
+    int has_loop = 0;
+    for (DWORD i = 0; i < at->dwNumEntries; i++)
+        if (at->table[i].dwAddr == htonl(INADDR_LOOPBACK)) { has_loop = 1; CHECK(at->table[i].dwIndex == loop_index && at->table[i].dwMask == htonl(0xFF000000)); }
+    CHECK(has_loop);
+    free(at);
+    size = 0;
+    GetIpForwardTable(0, &size, FALSE);
+    PMIB_IPFORWARDTABLE ft = malloc(size);
+    CHECK(GetIpForwardTable(ft, &size, TRUE) == NO_ERROR && ft->dwNumEntries > 0);
+    int loop_route = 0;
+    for (DWORD i = 0; i < ft->dwNumEntries; i++)
+        if (ft->table[i].dwForwardDest == htonl(0x7F000000) && ft->table[i].dwForwardMask == htonl(0xFF000000)) loop_route = 1;
+    CHECK(loop_route);
+    free(ft);
+    size = 0;
+    DWORD r = GetIpNetTable(0, &size, FALSE);
+    CHECK(r == ERROR_INSUFFICIENT_BUFFER || r == ERROR_NO_DATA);
+
+    // its own TCP connection (a listener and both ends) and UDP port
+    SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP), cs = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SOCKET us = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in a = { 0 };
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int alen = sizeof(a);
+    bind(ls, (sockaddr *)&a, sizeof(a));
+    listen(ls, 1);
+    getsockname(ls, (sockaddr *)&a, &alen);
+    USHORT tport = a.sin_port;
+    CHECK(connect(cs, (sockaddr *)&a, sizeof(a)) == 0);
+    SOCKET as = accept(ls, 0, 0);
+    a.sin_port = 0;
+    bind(us, (sockaddr *)&a, sizeof(a));
+    alen = sizeof(a);
+    getsockname(us, (sockaddr *)&a, &alen);
+    USHORT uport = a.sin_port;
+
+    DWORD dsize = 0;
+    GetExtendedTcpTable(0, &dsize, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+    PMIB_TCPTABLE_OWNER_PID tt = malloc(dsize + 4096);
+    dsize += 4096;
+    CHECK(GetExtendedTcpTable(tt, &dsize, TRUE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) == NO_ERROR);
+    int listening = 0, established = 0;
+    for (DWORD i = 0; i < tt->dwNumEntries; i++) {
+        MIB_TCPROW_OWNER_PID *t = &tt->table[i];
+        if (t->dwOwningPid != pid) continue;
+        if (t->dwState == MIB_TCP_STATE_LISTEN && (USHORT)t->dwLocalPort == tport) listening = 1;
+        if (t->dwState == MIB_TCP_STATE_ESTAB && ((USHORT)t->dwLocalPort == tport || (USHORT)t->dwRemotePort == tport)) established++;
+    }
+    CHECK(listening && established == 2);
+    free(tt);
+    dsize = 0;
+    GetExtendedUdpTable(0, &dsize, FALSE, AF_INET, UDP_TABLE_OWNER_PID, 0);
+    PMIB_UDPTABLE_OWNER_PID ut = malloc(dsize + 4096);
+    dsize += 4096;
+    CHECK(GetExtendedUdpTable(ut, &dsize, TRUE, AF_INET, UDP_TABLE_OWNER_PID, 0) == NO_ERROR);
+    int udp_found = 0;
+    for (DWORD i = 0; i < ut->dwNumEntries; i++)
+        if (ut->table[i].dwOwningPid == pid && (USHORT)ut->table[i].dwLocalPort == uport && ut->table[i].dwLocalAddr == htonl(INADDR_LOOPBACK)) udp_found = 1;
+    CHECK(udp_found);
+    free(ut);
+    size = 0;
+    GetTcpTable(0, &size, FALSE);
+    PMIB_TCPTABLE plain = malloc(size + 4096);
+    size += 4096;
+    CHECK(GetTcpTable(plain, &size, TRUE) == NO_ERROR);
+    int plain_listen = 0;
+    for (DWORD i = 0; i < plain->dwNumEntries; i++)
+        if (plain->table[i].dwState == MIB_TCP_STATE_LISTEN && (USHORT)plain->table[i].dwLocalPort == tport) plain_listen = 1;
+    CHECK(plain_listen);
+    free(plain);
+    MIB_TCPSTATS ts;
+    MIB_IPSTATS is;
+    MIB_UDPSTATS us_stats;
+    CHECK(GetTcpStatistics(&ts) == NO_ERROR && ts.dwNumConns >= 2 && ts.dwCurrEstab >= 2);
+    CHECK(GetIpStatistics(&is) == NO_ERROR && is.dwNumIf > 0 && is.dwNumAddr > 0);
+    CHECK(GetUdpStatistics(&us_stats) == NO_ERROR && us_stats.dwNumAddrs > 0);
+    closesocket(as); closesocket(cs); closesocket(ls); closesocket(us);
+
+    // ping 127.0.0.1 and ::1
+    HANDLE icmp = IcmpCreateFile();
+    CHECK(icmp != INVALID_HANDLE_VALUE);
+    char data[] = "WinCC ping";
+    BYTE reply[sizeof(ICMP_ECHO_REPLY) + sizeof(data) + 8 + 64];
+    IPAddr to;
+    inet_pton(AF_INET, "127.0.0.1", &to);
+    DWORD n = IcmpSendEcho(icmp, to, data, sizeof(data), 0, reply, sizeof(reply), 2000);
+    PICMP_ECHO_REPLY er = (PICMP_ECHO_REPLY)reply;
+    CHECK(n == 1 && er->Status == IP_SUCCESS && er->Address == to && er->DataSize == sizeof(data) && !memcmp(er->Data, data, sizeof(data)));
+    IcmpCloseHandle(icmp);
+    HANDLE icmp6 = Icmp6CreateFile();
+    CHECK(icmp6 != INVALID_HANDLE_VALUE);
+    sockaddr_in6 src6 = { 0 }, dst6 = { 0 };
+    src6.sin6_family = dst6.sin6_family = AF_INET6;
+    inet_pton(AF_INET6, "::1", &src6.sin6_addr);
+    inet_pton(AF_INET6, "::1", &dst6.sin6_addr);
+    BYTE reply6[sizeof(ICMPV6_ECHO_REPLY) + sizeof(data) + 8 + 64];
+    n = Icmp6SendEcho2(icmp6, 0, 0, 0, &src6, &dst6, data, sizeof(data), 0, reply6, sizeof(reply6), 2000);
+    CHECK(n == 1 && Icmp6ParseReplies(reply6, sizeof(reply6)) == 1 && ((PICMPV6_ECHO_REPLY)reply6)->Status == IP_SUCCESS);
+    IcmpCloseHandle(icmp6);
+}
+
 int main(void)
 {
     start_server();
+    services();
+    network();
     toolhelp_and_psapi();
     sessions();
     paths_and_strings();

@@ -116,7 +116,7 @@
 
 ## windows.h
 
-`windows.h` WinCC — один заголовок, разложенный на девять файлов в папке `include\win`. Он сам подключает `stddef.h`, `stdarg.h`, `string.h`, `wchar.h` и `sal.h` и определяет имена `_WINDOWS_`, `_WINDEF_`, `_WINBASE_`, `_WINUSER_`, `_WINGDI_`, по которым чужой код проверяет, подключён ли `windows.h`.
+`windows.h` WinCC — один заголовок, разложенный на десять файлов в папке `include\win`. Он сам подключает `stddef.h`, `stdarg.h`, `string.h`, `wchar.h` и `sal.h` и определяет имена `_WINDOWS_`, `_WINDEF_`, `_WINBASE_`, `_WINUSER_`, `_WINGDI_`, по которым чужой код проверяет, подключён ли `windows.h`.
 
 := Файл | DLL | Функций | Что в нём
 : `win\types.h` | — | — | типы (`DWORD`, `HANDLE`, `HWND`, `LPSTR`…), `RECT`, `POINT`, `SYSTEMTIME`, `GUID`, макросы, коды ошибок
@@ -126,9 +126,10 @@
 : `win\comdlg32.h` | comdlg32 | 9 | диалоги «Открыть», «Сохранить», выбор цвета и шрифта
 : `win\shell32.h` | shell32, ole32 | 31 | открыть файл программой, перетаскивание, значок в трее, папки Windows, выбор папки, память оболочки и запуск COM
 : `win\advapi32.h` | advapi32 | 21 | реестр, имя пользователя
+: `win\winsvc.h` | advapi32 | 41 | службы Windows: своя программа как служба (`SERVICE_STATUS`, `StartServiceCtrlDispatcher`, `RegisterServiceCtrlHandlerEx`, `SetServiceStatus`) и службы компьютера (`OpenSCManager`, `OpenService`, `CreateService`, `StartService`, `ControlService`, `QueryServiceStatusEx`, `QueryServiceConfig`, `EnumServicesStatusEx`); `winsvc.h` только подключает `windows.h`
 : `win\except.h` | kernel32 | 13 | исключения: коды, `EXCEPTION_RECORD`, `CONTEXT`, `EXCEPTION_POINTERS`, `RaiseException`, обработчики всей программы
 : `win\image.h` | — | — | заголовки файла .exe и .dll: `IMAGE_DOS_HEADER`, `IMAGE_NT_HEADERS64`, `IMAGE_SECTION_HEADER`, `IMAGE_EXPORT_DIRECTORY`, `IMAGE_FIRST_SECTION`, номера каталогов `IMAGE_DIRECTORY_ENTRY_…`
-: всего | | 660 |
+: всего | | 701 |
 
 Строк `#define` в этих файлах 1475 — константы и макросы, из них 851 — в `user32.h`: сообщения `WM_`, стили `WS_` и `ES_`, коды клавиш `VK_`, флаги `MB_`, `SW_`, `MF_`.
 
@@ -273,8 +274,11 @@ A-функции берут UTF-8, когда в программе есть м�
 : `urlmon.h` | скачать по адресу одним вызовом: `URLDownloadToFile`; тип данных по первым байтам `FindMimeFromData` | 11 | urlmon
 : `wininet.h` | HTTP, HTTPS и FTP через WinINet — с прокси, куками и кэшем пользователя | 81 | wininet
 : `wincrypt.h` | CryptoAPI: хеши, шифры, ключи, случайные байты; Base64 и hex; DPAPI (`CryptProtectData`); сертификаты и их хранилища | 61 | advapi32, crypt32
+: `iphlpapi.h` | сеть компьютера: адаптеры и их адреса (`GetAdaptersAddresses`, `GetAdaptersInfo`), TCP- и UDP-соединения с процессами (`GetExtendedTcpTable`, `GetExtendedUdpTable`), маршруты, таблица ARP, MAC-адрес соседа (`SendARP`), счётчики, извещения о смене адреса | 45 | iphlpapi
+: `icmpapi.h` | пинг из программы без прав администратора: `IcmpCreateFile`, `IcmpSendEcho`, `Icmp6SendEcho2` | 8 | iphlpapi
+: `iptypes.h`, `ipexport.h`, `ifdef.h`, `nldef.h`, `ipifcons.h`, `ifmib.h`, `ipmib.h`, `tcpmib.h`, `udpmib.h`, `iprtrmib.h` | структуры и числа, которые берут `iphlpapi.h` и `icmpapi.h`: адаптер, ответ пинга, строки таблиц соединений, маршрутов и интерфейсов; подключаются сами | — | —
 
-Каждый заголовок сам называет свою DLL — ни ключа `-l`, ни `#pragma` не нужно. `psapi.h`, как в Windows SDK, ведёт имена к функциям `K32…` из kernel32: `EnumProcesses` — это `K32EnumProcesses`, и `psapi.dll` программе не нужна. `wininet.h` и `winhttp.h` (а с ним и `net.h`) в один файл не подключаются: одни и те же имена (`HINTERNET`, `URL_COMPONENTS`, `INTERNET_SCHEME_…`) у них значат разное — так же и в Windows SDK; wcc на такое отвечает ошибкой с объяснением. Структуры и числа этих заголовков сверены с настоящими заголовками Microsoft (`tests\winabi\abi.ps1`), каждая функция — с экспортами своей DLL, вызовы проверены на живой системе (`tests\win_sys.c`).
+Каждый заголовок сам называет свою DLL — ни ключа `-l`, ни `#pragma` не нужно. Таблицы `iphlpapi.h` спрашивают дважды: с размером 0 функция говорит, сколько нужно (`ERROR_INSUFFICIENT_BUFFER` или `ERROR_BUFFER_OVERFLOW`), потом — в буфер такого размера; адреса и порты в строках таблиц — в сетевом порядке (`ntohs`, `inet_ntop`). `winsock2.h` и `ws2tcpip.h` дают имена сетевых структур и без слова `struct` — `sockaddr`, `sockaddr_in`, `addrinfo`, `timeval`…, как их пишет C++: объявление из кода Visual Studio `typedef SOCKET (WSAAPI *E_accept)(SOCKET, sockaddr *, int *);` собирается как есть. `psapi.h`, как в Windows SDK, ведёт имена к функциям `K32…` из kernel32: `EnumProcesses` — это `K32EnumProcesses`, и `psapi.dll` программе не нужна. `wininet.h` и `winhttp.h` (а с ним и `net.h`) в один файл не подключаются: одни и те же имена (`HINTERNET`, `URL_COMPONENTS`, `INTERNET_SCHEME_…`) у них значат разное — так же и в Windows SDK; wcc на такое отвечает ошибкой с объяснением. Структуры и числа этих заголовков сверены с настоящими заголовками Microsoft (`tests\winabi\abi.ps1`), каждая функция — с экспортами своей DLL, вызовы проверены на живой системе (`tests\win_sys.c`).
 
 ### windowsx.h
 
@@ -428,6 +432,6 @@ Microsoft описывает лишь часть этих структур. Ос
 := Заголовок | Чем заменить
 : `unistd.h` | имена POSIX из `io.h` (`open`, `read`, `write`, `close`, `access`, `unlink`), `direct.h` (`chdir`, `getcwd`, `rmdir`) и `process.h` (`getpid`)
 : `winternl.h`, `ntstatus.h` | `ntdll.h`: в нём то же и больше
-: `dwmapi.h`, `iphlpapi.h`, `setupapi.h` и другие заголовки Windows | своё объявление нужных функций и `#pragma comment(lib, "имя")` — глава 11
+: `dwmapi.h`, `setupapi.h`, `netioapi.h` и другие заголовки Windows | своё объявление нужных функций и `#pragma comment(lib, "имя")` — глава 11
 : `objbase.h` и заголовки COM | функции `ole32` объявляются сами; интерфейсы COM описываются вручную
 : `xmmintrin.h`, `emmintrin.h`, `immintrin.h` и другие заголовки SSE и AVX с типом `__m128` | вставки на ассемблере: команды SSE и AVX ассемблер WinCC понимает (глава 8)

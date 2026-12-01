@@ -12,8 +12,9 @@
 #include <string.h>
 #include "cc.h"
 #include "winlink.h"
+#include "implib.h"
 
-#define WCC_VERSION "1.5.1"
+#define WCC_VERSION "1.6.0"
 
 // ---- the compiler's host hooks ----
 
@@ -156,8 +157,9 @@ static int write_file(const char *name, const void *data, size_t size)
 }
 
 // #include "x.h": the name as it is (beside the source: the preprocessor already joined it), then
-// the folders (-I, then WinCC's include); #include <x.h>: the folders first -- a windows.h of one's
-// own in the current folder does not stand in for the system's -- and the current folder last
+// the folders (-I; include\sdk, WinCC's include, mingw\include); #include <x.h>: the folders first --
+// a windows.h of one's own in the current folder does not stand in for the system's -- and the
+// current folder last
 const char *cc_read_file(const char *name)
 {
     char *t = cc_include_angle ? 0 : read_text(name);
@@ -170,6 +172,11 @@ const char *cc_read_file(const char *name)
     }
     return cc_include_angle ? read_text(name) : 0;
 }
+
+// ---- the headers of all of Windows: MinGW-w64, in WinCC\mingw ----
+
+static char *g_sdk_include;         // WinCC\mingw\include
+static char *g_sdk_lib;             // WinCC\mingw\lib: lib<name>.a, which function is in which DLL
 
 // ---- the command line ----
 
@@ -284,7 +291,19 @@ static const char *dll_of(const char *name, int len)
     }
     if (len == 20 && !strncmp(name, "__C_specific_handler", 20))
         return "ntdll.dll";                     // the handler of __try (ntdll is not searched otherwise)
-    return winlink_dll_of(name, len);
+    const char *dll = winlink_dll_of(name, len);
+    if (!dll && g_sdk_lib) {                    // --sdk: any function of Windows, by MinGW's import libraries
+        implib_load(g_sdk_lib);
+        dll = implib_dll_of(name, len);
+    }
+    return dll;
+}
+
+// --sdk: IID_..., CLSID_..., FOLDERID_...: the 16 bytes from MinGW's libuuid.a & co
+static const unsigned char *sdk_guid_of(const char *name, int len)
+{
+    implib_load(g_sdk_lib);
+    return implib_guid_of(name, len);
 }
 
 // ---- the programmer's own libraries (wcc --lib, cc.c: cc_build_lib) ----
@@ -440,7 +459,20 @@ int wmain(int argc, wchar_t **wargv)
         fprintf(stderr, "wcc: не найдена библиотека %s\\runtime.c\n", rt);
         return 2;
     }
+    // the headers: include\sdk (what GCC brings itself: x86intrin.h...; guiddef.h), WinCC's own
+    // (the C library, elements.h, net.h...), then those of all of Windows (MinGW-w64: windows.h,
+    // winsock2.h, d3d11.h, the WinRT ones...)
+    g_sdk_include = cc_format("%s\\mingw\\include", home);
+    g_sdk_lib = cc_format("%s\\mingw\\lib", home);
+    if (!exists(cc_format("%s\\windows.h", g_sdk_include))) {
+        fprintf(stderr, "wcc: нет заголовков Windows: %s\n", g_sdk_include);
+        return 2;
+    }
+    g_inc[g_ninc++] = cc_format("%s\\include\\sdk", home);
     g_inc[g_ninc++] = cc_format("%s\\include", home);
+    g_inc[g_ninc++] = g_sdk_include;
+    cc_sdk_mode = 1;
+    cc_guid_of = sdk_guid_of;
     g_home = home;
     cc_source_lib = source_lib;
     cc_warn_hook = print_warning;
@@ -452,7 +484,7 @@ int wmain(int argc, wchar_t **wargv)
     for (int i = 0; i < nlibsrc && nsrc < 500; i++)
         src[nsrc++] = libsrc[i];
     static const char *rt_files[] = { "runtime.c", "winhost.c", "start.c", "wingdi.c", "winfile.c", "winthread.c",
-                                      "winlocale.c", "conio.c", "cmath.c", "rtasm.asm" };
+                                      "winlocale.c", "conio.c", "cmath.c", "intrin.c", "rtasm.asm" };
     for (int i = 0; i < (int)(sizeof(rt_files) / sizeof(rt_files[0])); i++) {
         src[nsrc].name = cc_format("%s\\%s", rt, rt_files[i]);
         src[nsrc].text = read_text(src[nsrc].name);

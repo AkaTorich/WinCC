@@ -31,8 +31,13 @@ namespace WinCC.Editor.Completion
         {
             "const", "volatile", "static", "extern", "inline", "struct", "union", "enum", "unsigned", "signed",
             "int", "char", "short", "long", "float", "double", "void", "typedef", "restrict", "__declspec",
-            "WINAPI", "CALLBACK", "APIENTRY", "__stdcall", "__cdecl", "_Noreturn", "register", "sizeof", "return"
+            "WINAPI", "CALLBACK", "APIENTRY", "__stdcall", "__cdecl", "_Noreturn", "register", "sizeof", "return",
+            "WSAAPI", "WINAPIV", "NTAPI", "PASCAL", "FAR", "NEAR", "__fastcall"
         };
+
+        // указатель на функцию: «(*имя)(» или со словами вызова перед звёздочкой — «(WSAAPI *имя)(», «(WSAAPI* имя)(»,
+        // «(PASCAL FAR *имя)(»; слово берётся целиком ((?>…)) — иначе на длинной строке без «*» перебор разбиений слов бесконечен
+        static readonly Regex funcPtrRe = new Regex(@"\(\s*(?:(?>[A-Za-z_]\w*)\s*)*\*\s*([A-Za-z_]\w*)\s*\)\s*\(", RegexOptions.Compiled);
 
         /// <summary>Строки с «\» в конце склеиваются, комментарии убираются (строки в кавычках сохраняются).</summary>
         public static string Clean(string text)
@@ -189,11 +194,11 @@ namespace WinCC.Editor.Completion
             {
                 // последнее имя каждого из перечисленных через запятую: typedef struct {…} RECT, *PRECT;
                 string rest = s.Substring(8);
-                int paren = rest.IndexOf("(*", StringComparison.Ordinal);
-                if (paren >= 0)
+                // typedef SOCKET (WSAAPI *LPFN_SOCKET)(int, int, int); — тип указателя на функцию
+                var fn = funcPtrRe.Match(rest);
+                if (fn.Success && rest.IndexOf('{') < 0)
                 {
-                    var m = Regex.Match(rest, @"\(\s*\*\s*([A-Za-z_]\w*)\s*\)");
-                    if (m.Success) list.Add(new Symbol { Name = m.Groups[1].Value, Kind = SymbolKind.Type, Detail = Clip(s, 90), Source = source });
+                    list.Add(new Symbol { Name = fn.Groups[1].Value, Kind = SymbolKind.Type, Detail = Clip(s, 90), Source = source });
                     return;
                 }
                 int brace = rest.LastIndexOf('}');
@@ -234,8 +239,8 @@ namespace WinCC.Editor.Completion
             int open = head.IndexOf('(');
             if (open <= 0) return;
             // указатель на функцию в объявлении: int (*name)(…)
-            var fp = Regex.Match(head, @"^\s*[^()]*\(\s*\*\s*([A-Za-z_]\w*)\s*\)\s*\(");
-            if (fp.Success)
+            var fp = funcPtrRe.Match(head);
+            if (fp.Success && head.IndexOf('(') == fp.Index)
             {
                 list.Add(new Symbol { Name = fp.Groups[1].Value, Kind = SymbolKind.Variable, Detail = Clip(head, 110), Source = source });
                 return;
@@ -244,7 +249,7 @@ namespace WinCC.Editor.Completion
             if (ids.Count < 1) return;
             string name = ids[ids.Count - 1].Value;
             if (notNames.Contains(name) || name == "if" || name == "while" || name == "for" || name == "switch") return;
-            string sig = Regex.Replace(head, @"\b(extern|__declspec\([^)]*\)|WINAPI|__stdcall|__cdecl)\s+", "").Trim();
+            string sig = Regex.Replace(head, @"\b(extern|__declspec\([^)]*\)|WINAPI|WSAAPI|NTAPI|PASCAL|FAR|__stdcall|__cdecl)\s+", "").Trim();
             list.Add(new Symbol { Name = name, Kind = SymbolKind.Function, Detail = Clip(sig, 400), Source = source });
         }
 
@@ -275,7 +280,13 @@ namespace WinCC.Editor.Completion
         static readonly Dictionary<string, Entry> cache = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         static Dictionary<string, string> builtin;
 
-        static string IncludeDir { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "include"); } }
+        // как ищет wcc: замены для заголовков GCC, свои заголовки WinCC, потом заголовки всей Windows (MinGW-w64)
+        static readonly string[] IncludeDirs =
+        {
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "include", "sdk"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "include"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mingw", "include"),
+        };
 
         /// <summary>Имена всех заголовков, которые подключает текст (с вложенными), — по одному разу.</summary>
         public static List<Symbol> For(string text, string fileDir)
@@ -306,9 +317,16 @@ namespace WinCC.Editor.Completion
                 string near = Path.Combine(dir, name);
                 if (File.Exists(near)) { queue.Enqueue(new KeyValuePair<string, string>(Path.GetFullPath(near), null)); return; }
             }
-            string lib = Path.Combine(IncludeDir, name);
-            if (File.Exists(lib)) { queue.Enqueue(new KeyValuePair<string, string>(Path.GetFullPath(lib), null)); return; }
-            if (Builtin().ContainsKey(inc.Key)) queue.Enqueue(new KeyValuePair<string, string>("builtin:" + inc.Key, null));
+            if (Builtin().ContainsKey(inc.Key))     // встроенные (stdio.h...) берёт и wcc раньше файлов
+            {
+                queue.Enqueue(new KeyValuePair<string, string>("builtin:" + inc.Key, null));
+                return;
+            }
+            foreach (string d in IncludeDirs)
+            {
+                string lib = Path.Combine(d, name);
+                if (File.Exists(lib)) { queue.Enqueue(new KeyValuePair<string, string>(Path.GetFullPath(lib), null)); return; }
+            }
         }
 
         static Entry Load(string key)

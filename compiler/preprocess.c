@@ -66,7 +66,7 @@ static unsigned macro_hash(const char *s, int len)
     return h & (MACRO_BUCKETS - 1);
 }
 static CondIncl *g_cond;
-static const char *g_once[64];
+static const char *g_once[1024];
 static int g_once_count;
 static int g_include_depth;
 static int g_pack_now, g_pack_stack[32], g_pack_depth;      // #pragma pack
@@ -286,6 +286,8 @@ static i64 ce_primary(Token **rest, Token *tok)
         return v;
     }
     if (tok->kind == TK_NUM) {
+        if (tok->bad_num)
+            cc_error_tok(tok, "неверное число");
         *rest = tok->next;
         return tok->val;
     }
@@ -828,6 +830,50 @@ static char *beside(const char *from, const char *name)
 // among the system's headers, then from the current folder; <x.h> among the
 // system's headers first.
 int cc_include_angle;
+int cc_sdk_mode;
+
+// Include guards: a file that is all one "#ifndef X / #define X ... #endif" is not read
+// again while X is defined (the headers of Windows are included many times over)
+typedef struct { const char *name; Token *macro; } Guard;
+static Guard *g_guards;
+static int g_nguards, g_guard_cap;
+
+static int guarded_away(const char *name)
+{
+    for (int i = 0; i < g_nguards; i++)
+        if (cc_streq(g_guards[i].name, name))
+            return find_macro(g_guards[i].macro) != 0;
+    return 0;
+}
+
+static void note_guard(const char *name, Token *t)
+{
+    if (!is_hash(t) || !cc_equal(t->next, "ifndef") || t->next->next->kind != TK_IDENT)
+        return;
+    Token *macro = t->next->next;
+    int depth = 0;
+    for (Token *p = t; p->kind != TK_EOF; p = p->next) {
+        if (!is_hash(p))
+            continue;
+        Token *d = p->next;
+        if (cc_equal(d, "if") || cc_equal(d, "ifdef") || cc_equal(d, "ifndef"))
+            depth++;
+        else if (cc_equal(d, "endif") && --depth == 0) {
+            Token *after = skip_line(d->next);
+            if (after->kind != TK_EOF)
+                return;                     // something after the #endif: not a guard
+            break;
+        }
+    }
+    if (g_nguards == g_guard_cap) {
+        g_guard_cap = g_guard_cap ? g_guard_cap * 2 : 256;
+        Guard *n = cc_alloc(sizeof(Guard) * (size_t)g_guard_cap);
+        for (int i = 0; i < g_nguards; i++) n[i] = g_guards[i];
+        g_guards = n;
+    }
+    g_guards[g_nguards].name = name;
+    g_guards[g_nguards++].macro = macro;
+}
 
 static Token *include_file(Token *tok, const char *name, Token *filename_tok, int quoted)
 {
@@ -837,12 +883,16 @@ static Token *include_file(Token *tok, const char *name, Token *filename_tok, in
         for (int i = 0; i < g_once_count; i++)
             if (cc_streq(g_once[i], near_name))
                 return tok;
+        if (guarded_away(near_name))
+            return tok;
         src = cc_read_file(near_name);
         if (src) name = near_name;
     }
     for (int i = 0; i < g_once_count; i++)
         if (cc_streq(g_once[i], name))
             return tok;
+    if (!src && guarded_away(name))
+        return tok;
     if (++g_include_depth > 32)
         cc_error_tok(filename_tok, "слишком глубокие #include");
     if (!src)
@@ -854,7 +904,9 @@ static Token *include_file(Token *tok, const char *name, Token *filename_tok, in
     }
     if (!src)
         cc_error_tok(filename_tok, "нет файла %s", name);
-    Token *t = cc_tokenize(cc_strndup(name, cc_strlen(name)), src);
+    char *file = cc_strndup(name, cc_strlen(name));
+    Token *t = cc_tokenize(file, src);
+    note_guard(file, t);
     g_include_depth--;
     return append(t, tok);
 }
@@ -869,7 +921,7 @@ static int g_pushed_count;
 static void pragma(Token *at, Token *c, Token **cur)
 {
     if (cc_equal(c, "once")) {
-        if (g_once_count < 64)
+        if (g_once_count < 1024)
             g_once[g_once_count++] = at->file;
         return;
     }
@@ -1180,6 +1232,7 @@ static void init_macros(void)
     g_pack_now = g_pack_depth = 0;
     g_cond = 0;
     g_once_count = 0;
+    g_nguards = 0;
     g_include_depth = 0;
     if (cc_target_win) {
         cc_define_macro("_WIN32", "1");
@@ -1198,6 +1251,37 @@ static void init_macros(void)
         cc_define_macro("__int16", "short");
         cc_define_macro("__int32", "int");
         cc_define_macro("__int64", "long long");
+        if (cc_sdk_mode) {
+            // MinGW's headers take their Microsoft branch: no GNU asm, Microsoft's layout
+            cc_define_macro("__WINCC_SDK__", "1");
+            cc_define_macro("_MSC_VER", "1900");
+            cc_define_macro("_MSC_EXTENSIONS", "1");
+            // the types GCC names by itself, which MinGW's headers take
+            cc_define_macro("__SIZE_TYPE__", "unsigned long long");
+            cc_define_macro("__PTRDIFF_TYPE__", "long long");
+            cc_define_macro("__INTPTR_TYPE__", "long long");
+            cc_define_macro("__UINTPTR_TYPE__", "unsigned long long");
+            cc_define_macro("__WCHAR_TYPE__", "unsigned short");
+            cc_define_macro("__WINT_TYPE__", "unsigned short");
+            cc_define_macro("__CHAR_BIT__", "8");
+            cc_define_macro("__x86_64", "1");
+            cc_define_macro("__amd64", "1");
+            cc_define_macro("__amd64__", "1");
+            // other spellings of C words that headers use: GCC's and old Microsoft's
+            cc_define_macro("__inline__", "inline");
+            cc_define_macro("__volatile__", "volatile");
+            cc_define_macro("__const__", "const");
+            cc_define_macro("__signed__", "signed");
+            cc_define_macro("__restrict__", "restrict");
+            cc_define_macro("__extension__", "");
+            cc_define_macro("_stdcall", "");
+            cc_define_macro("_cdecl", "");
+            cc_define_macro("_fastcall", "");
+            cc_define_macro("__pascal", "");
+            // function-like ones: through #define itself
+            preprocess2(cc_tokenize("<builtin>",
+                "#define __builtin_offsetof(t, m) ((unsigned long long)&(((t *)0)->m))\n"));
+        }
     } else {
         cc_define_macro("__DYNASTYOS__", "1");
     }

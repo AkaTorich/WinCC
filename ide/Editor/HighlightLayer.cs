@@ -52,7 +52,7 @@ namespace WinCC.Editor
 
                 if (end <= start) continue;
                 tokens.Clear();
-                CLexer.LexLine(text, start, end, Editor.LineState(line), tokens);
+                CLexer.LexLine(text, start, end, Editor.LineState(line), tokens, Editor.KnownTypes);
 
                 // Куски без табуляций
                 int seg = start;

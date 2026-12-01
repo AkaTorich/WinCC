@@ -2211,7 +2211,10 @@ static void emit_data(Obj *prog)
         int align = var->align < 1 ? 1 : var->align;      // _Alignas(4096) as asked; big arrays at least 16
         if (var->ty->kind == TY_ARRAY && var->ty->size >= 16 && align < 16)
             align = 16;
-        if (in_library(var) || (cc_first_lib_unit && var->name[0] == '.'))    // string literals too
+        // string literals too; __declspec(selectany) and static ones stay only if something reaches them
+        // (the GUIDs of the headers of Windows: thousands, the program takes a few)
+        if (in_library(var) || (cc_first_lib_unit && var->name[0] == '.') ||
+            (cc_target_win && (var->is_selectany || (var->is_static && var->name[0] != '.' && !var->is_tls))))
             println(".gc");
         println(".align %d", align);
         println("%s:", var->name);
@@ -2315,8 +2318,8 @@ static void emit_text(Obj *prog)
         if (!fn->is_function || !fn->is_definition || !fn->body)
             continue;
         g_fn = fn;
-        if (in_library(fn))
-            println(".gc");
+        if (in_library(fn) || ((fn->is_static || fn->is_inline) && !fn->is_export && cc_target_win))
+            println(".gc");                         // stays only if something reaches it (strip.c)
         if (fn->is_static || in_library(fn))
             println(".local %s", fn->name);         // not in a PE's export table (nor the library's)
         if (fn->is_export)

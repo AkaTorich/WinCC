@@ -266,11 +266,11 @@ static const Header g_headers[] = {
       "#endif\n" },
     { "stdio.h",
       "#pragma once\n"
-      "#ifdef _WIN32\n"     // Microsoft's names of the same functions
-      "#define _snprintf snprintf\n#define _vsnprintf vsnprintf\n"
-      "#endif\n"
       "#ifndef __FILE_DEFINED\n#define __FILE_DEFINED\ntypedef struct __FILE FILE;\n#endif\n"
       "#ifdef __WINCC__\n"       // a FILE's descriptor (io.h) and the other way round; places past 2 GB
+      // Microsoft's: cut short they give -1, a NUL only if there is room
+      "int _snprintf(char *buf, size_t n, const char *fmt, ...);\n"
+      "int _vsnprintf(char *buf, size_t n, const char *fmt, va_list ap);\n"
       "int _fileno(FILE *f);\nint fileno(FILE *f);\nFILE *_fdopen(int fd, const char *mode);\n"
       "FILE *fdopen(int fd, const char *mode);\n"
       "int _fseeki64(FILE *f, long long off, int whence);\nlong long _ftelli64(FILE *f);\n"

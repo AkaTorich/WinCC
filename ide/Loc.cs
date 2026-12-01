@@ -143,6 +143,17 @@ namespace WinCC
             Add("Warning", "Warning", "Предупреждение");
             Add("Error", "Error", "Ошибка");
 
+            // API Gen
+            Add("ApiGen", "API Gen", "API Gen");
+            Add("ApiGenTip", "Generate api_defs.h — dynamic API hashes and typedefs for all Windows functions",
+                             "Создать api_defs.h — хеши и типы всех функций Windows для динамического вызова");
+            Add("ApiGenStarted", "Generating api_defs.h…", "Создание api_defs.h…");
+            Add("ApiGenDone", "Done: {0}", "Готово: {0}");
+            Add("ApiGenFailed", "apigen failed (code {0}).", "apigen не удался (код {0}).");
+            Add("ApiGenError", "Could not run apigen: {0}", "Не удалось запустить apigen: {0}");
+            Add("ApiGenNotFound", "apigen.exe not found.\nPut it next to WinCC.exe or into tools\\apigen\\.",
+                                  "apigen.exe не найден.\nПоложите его рядом с WinCC.exe или в tools\\apigen\\.");
+
             // Строка состояния
             Add("UnsavedPath", "New file — save it before building", "Новый файл — сохраните его перед сборкой");
             Add("Caret", "Ln {0}, Col {1}", "Строка {0}, столбец {1}");

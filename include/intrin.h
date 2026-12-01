@@ -48,7 +48,9 @@
     asm("mov eax, dword ptr @__o\n mov ax, word ptr gs:[rax]\n mov word ptr @__r, ax"); __r; })
 #define __readgsbyte(off) ({ unsigned long __o = (off); unsigned char __r; \
     asm("mov eax, dword ptr @__o\n mov al, byte ptr gs:[rax]\n mov byte ptr @__r, al"); __r; })
+#ifndef __WINCC_SDK__       // with --sdk winnt.h has its own NtCurrentTeb
 #define NtCurrentTeb() ((void *)__readgsqword(0x30))
+#endif
 
 // ---- bits ----
 
@@ -160,6 +162,7 @@
 
 // ---- Interlocked: one indivisible step (the same functions windows.h has) ----
 
+#ifndef __WINCC_SDK__       // with --sdk winnt.h names them, wcc_intrin.h makes them
 long InterlockedIncrement(long volatile *p);
 long InterlockedDecrement(long volatile *p);
 long InterlockedExchange(long volatile *p, long value);
@@ -182,6 +185,7 @@ long long InterlockedCompareExchange64(long long volatile *p, long long exchange
 #define _InterlockedExchangeAdd64 InterlockedExchangeAdd64
 #define _InterlockedCompareExchange64 InterlockedCompareExchange64
 #endif
+#endif
 // and, or, xor: a compare-exchange until nobody got in between; the old value
 #define __wcc_ilop(type, p, v, op) ({ type volatile *__p = (p); type __v = (v), __o = *__p; \
     while (!__builtin_atomic_cas((type *)__p, &__o, (type)(__o op __v))); __o; })
@@ -199,3 +203,7 @@ long long InterlockedCompareExchange64(long long volatile *p, long long exchange
 #define _InterlockedCompareExchange16(p, e, c) ({ short __c = (c); __builtin_atomic_cas((short *)(p), &__c, (short)(e)); __c; })
 #define _InterlockedIncrement16(p) ((short)(__builtin_atomic_fetch_add((short *)(p), 1) + 1))
 #define _InterlockedDecrement16(p) ((short)(__builtin_atomic_fetch_add((short *)(p), -1) - 1))
+
+#if defined(__WINCC_SDK__) && !defined(__WCC_INTRIN_BODIES)     // runtime\intrin.c makes the functions of the macros
+#include <wcc_intrin.h>
+#endif

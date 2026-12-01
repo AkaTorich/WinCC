@@ -52,6 +52,7 @@ namespace WinCC.Editor
             Unloaded += (s, e) => SyntaxColors.Changed -= OnColorsChanged;
             Loaded += (s, e) => { SyntaxColors.Changed -= OnColorsChanged; SyntaxColors.Changed += OnColorsChanged; Redraw(); };
             InitCompletion();
+            InitTypes();
         }
 
         internal TextBox TextBox { get { return Box; } }
@@ -183,6 +184,7 @@ namespace WinCC.Editor
                 Box.CaretIndex = 0;
                 Reparse();
                 RequestRedraw();
+                ScheduleTypes();
             }
         }
 

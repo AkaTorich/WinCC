@@ -61,7 +61,9 @@ namespace WinCC.Editor
         /// Разбирает строку text[start, end) (без перевода строки). Куски кладёт в output, если он не null.
         /// Возвращает состояние для следующей строки.
         /// </summary>
-        public static int LexLine(string text, int start, int end, int state, List<Token> output)
+        /// knownTypes — типы, объявленные в подключённых заголовках и в самом файле (SOCKET, HCRYPTPROV, свои typedef):
+        /// красятся как типы, как в Visual Studio; null — только встроенные.
+        public static int LexLine(string text, int start, int end, int state, List<Token> output, ICollection<string> knownTypes = null)
         {
             int i = start;
 
@@ -173,7 +175,7 @@ namespace WinCC.Editor
                     }
                     TokenKind kind = TokenKind.Plain;
                     if (keywords.Contains(word)) kind = TokenKind.Keyword;
-                    else if (types.Contains(word)) kind = TokenKind.Type;
+                    else if (types.Contains(word) || (knownTypes != null && knownTypes.Contains(word))) kind = TokenKind.Type;
                     else if (constants.Contains(word)) kind = TokenKind.Constant;
                     else if (directive && (word == "defined" || word == "__has_include")) kind = TokenKind.Preprocessor;
                     else

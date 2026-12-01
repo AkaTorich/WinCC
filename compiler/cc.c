@@ -183,6 +183,52 @@ int cc_build(const CcSource *sources, int count, const CcSymbol *externs, CcImag
 
 int cc_first_lib_unit;
 int (*cc_source_lib)(const char *name, const CcSource **files);
+const unsigned char *(*cc_guid_of)(const char *name, int len);
+
+static int has_label(const char *text, const char *name);
+
+static int asm_id1(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+static int asm_id2(int c) { return asm_id1(c) || (c >= '0' && c <= '9') || c == '.' || c == '$' || c == '@'; }
+
+// --sdk: every GUID the program names and nobody defines gets its definition (from libuuid.a & co,
+// implib.c) at the end of the text, as a piece strip.c drops when nothing reaches it
+static char *add_guids(char *all)
+{
+    char *extra = 0;
+    const char *seen[256];
+    int nseen = 0;
+    for (const char *p = all; *p;) {
+        if (*p == '"' || *p == ';') {            // a string or a comment: to the end of it / the line
+            char q = *p == '"' ? '"' : '\n';
+            p++;
+            while (*p && *p != q && *p != '\n') p++;
+            if (*p == '"') p++;
+            continue;
+        }
+        // a name (after @ too: what the program takes from outside, @IID_IUnknown)
+        if (!asm_id1((u8)*p) || (p > all && p[-1] != '@' && asm_id2((u8)p[-1]))) { p++; continue; }
+        const char *s = p;
+        while (asm_id2((u8)*p)) p++;
+        int n = (int)(p - s);
+        if (*p == ':' || n < 5)
+            continue;
+        const u8 *g = cc_guid_of(s, n);
+        if (!g)
+            continue;
+        char *name = cc_strndup(s, n);
+        int dup = 0;
+        for (int i = 0; i < nseen; i++)
+            if (cc_streq(seen[i], name)) dup = 1;
+        if (dup || has_label(all, name) || nseen == 256)
+            continue;
+        seen[nseen++] = name;
+        char *piece = cc_format("\n.data\n.gc\n.align 4\n%s:\n  db %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n",
+                                name, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], g[11],
+                                g[12], g[13], g[14], g[15]);
+        extra = extra ? cc_join(extra, "", piece) : piece;
+    }
+    return extra ? cc_join(all, "", extra) : all;
+}
 int cc_pragma_subsystem;
 int cc_pragma_manifest;
 
@@ -418,6 +464,8 @@ int cc_build_win(const CcSource *sources, int count, int first_lib, CcWinTarget 
         cc_entry_args[i] = -1;
     char *all = compile_to_asm(sources, count);
     cc_first_lib_unit = 0;
+    if (cc_guid_of)
+        all = add_guids(all);
     if (cc_pragma_manifest)
         t->manifest = 1;
     all = cc_join(all, "", win_entry_stub(t, all));

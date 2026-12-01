@@ -152,6 +152,12 @@
                         <Rectangle Width="1" Margin="6,4,12,4" Fill="{DynamicResource Theme.TextDim}" Opacity="0.35"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,2">
+                        <Button x:Name="ApiGenButton" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource S.ApiGenTip}">
+                            <StackPanel Orientation="Horizontal"><tl:Icon Kind="Code" Style="{StaticResource ButtonIcon}"/><TextBlock Text="{DynamicResource S.ApiGen}"/></StackPanel>
+                        </Button>
+                        <Rectangle Width="1" Margin="6,4,12,4" Fill="{DynamicResource Theme.TextDim}" Opacity="0.35"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,2">
                         <ComboBox x:Name="ConfigBox" Width="104" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{DynamicResource S.ConfigTip}"/>
                         <TextBlock Text="{DynamicResource S.KindLabel}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource Theme.TextDim}"/>
                         <ComboBox x:Name="KindBox" Width="130" VerticalAlignment="Center" ToolTip="{DynamicResource S.KindTip}"/>

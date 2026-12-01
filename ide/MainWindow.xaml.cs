@@ -49,6 +49,7 @@ namespace WinCC
             BuildButton.Click += (s, e) => StartBuild(false);
             RunButton.Click += (s, e) => StartBuild(true);
             HelpButton.Click += (s, e) => OpenManual();
+            ApiGenButton.Click += (s, e) => GenerateApiDefs();
 
             Docs.SelectionChanged += (s, e) => { if (e.Source == Docs) OnActiveChanged(); };
             ErrorList.PreviewMouseLeftButtonUp += ErrorList_Click;

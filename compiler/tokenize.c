@@ -180,8 +180,11 @@ static const char *string_end(const char *p)
     for (; *p != '"'; p++) {
         if (*p == '\n' || *p == 0)
             cc_error_at(g_cur_file, g_cur_line, "строка не закрыта");
-        if (*p == '\\')
+        if (*p == '\\') {
             p++;
+            if (p[0] == '\r' && p[1] == '\n')
+                p++;
+        }
     }
     (void)start;
     return p;
@@ -271,7 +274,9 @@ static void decode_string(Token *t, const char *quote, int kind)
     char *buf = cc_alloc((size_t)(end - quote + 1) * (size_t)size);
     int n = 0;
     for (const char *p = quote + 1; p < end;) {
-        if (p[0] == '\\' && (p[1] == 'u' || p[1] == 'U'))
+        if (p[0] == '\\' && (p[1] == '\n' || (p[1] == '\r' && p[2] == '\n')))    // the string goes on on the next line
+            p += p[1] == '\n' ? 2 : 3;
+        else if (p[0] == '\\' && (p[1] == 'u' || p[1] == 'U'))
             put_code_point(buf, &n, kind, read_ucn(&p, p + 1));
         else if (*p == '\\')
             put_unit(buf, &n, size, (u32)read_escaped(&p, p + 1));
@@ -288,8 +293,12 @@ static void decode_string(Token *t, const char *quote, int kind)
 
 static Token *read_string(const char *start, const char *quote, int kind)
 {
-    Token *t = new_token(TK_STR, start, string_end(quote + 1) + 1);
+    const char *end = string_end(quote + 1);
+    Token *t = new_token(TK_STR, start, end + 1);
     decode_string(t, quote, kind);
+    for (const char *p = quote; p < end; p++)     // lines joined by \ inside the string
+        if (*p == '\n')
+            g_cur_line++;
     return t;
 }
 
@@ -368,6 +377,25 @@ static int literal_prefix(const char *p, int *kind)
 
 double rt_strtod(const char *s, char **end);   // runtime.c: correctly rounded (big integers)
 
+// A preprocessing number that is no C number (8bd3 in uuid(22813728-8bd3-...) of a header): the
+// whole of it as one token, an error only if it reaches #if or the parser
+static Token *bad_number(const char *start)
+{
+    const char *p = start;
+    for (;;) {
+        if ((p[0] == 'e' || p[0] == 'E' || p[0] == 'p' || p[0] == 'P') && (p[1] == '+' || p[1] == '-'))
+            p += 2;
+        else if (is_ident2((unsigned char)*p) || *p == '.')
+            p++;
+        else
+            break;
+    }
+    Token *t = new_token(TK_NUM, start, p);
+    t->bad_num = 1;
+    t->num_ty = ty_int;
+    return t;
+}
+
 static Token *read_float(const char *start)
 {
     // the literal's end is found here; its value comes from the library's
@@ -397,7 +425,7 @@ static Token *read_float(const char *start)
             p++;
         }
         if (!is_digit((unsigned char)*p))
-            cc_error_at(g_cur_file, g_cur_line, "неверная степень в числе");
+            return bad_number(start);
         while (is_digit((unsigned char)*p)) {
             if (cn < 390) clean[cn++] = *p;
             p++;
@@ -413,7 +441,7 @@ static Token *read_float(const char *start)
         p++;
     }
     if (is_ident2((unsigned char)*p))
-        cc_error_at(g_cur_file, g_cur_line, "неверное число");
+        return bad_number(start);
     Token *t = new_token(TK_NUM, start, p);
     t->fval = v;
     t->num_ty = ty;
@@ -444,7 +472,7 @@ static Token *read_hex_float(const char *start)
     int neg = 0, e = 0;
     if (*p == '+' || *p == '-') neg = *p++ == '-';
     if (!is_digit(*p))
-        cc_error_at(g_cur_file, g_cur_line, "неверная степень в числе");
+        return bad_number(start);
     while (is_digit(*p)) e = e * 10 + (*p++ - '0');
     e = (neg ? -e : e) + shift;
     double v = (double)m;                   // m is exact (< 2^53 for 13 digits; rounded once above)
@@ -454,7 +482,7 @@ static Token *read_hex_float(const char *start)
     if (*p == 'f' || *p == 'F') { ty = ty_float; p++; }
     else if (*p == 'l' || *p == 'L') p++;
     if (is_ident2((unsigned char)*p))
-        cc_error_at(g_cur_file, g_cur_line, "неверное число");
+        return bad_number(start);
     Token *t = new_token(TK_NUM, start, p);
     t->fval = v;
     t->num_ty = ty;
@@ -483,7 +511,7 @@ static Token *read_number(const char *start)
         else if (base == 16 && is_hex(*p)) d = from_hex(*p);
         else break;
         if (d >= base)
-            cc_error_at(g_cur_file, g_cur_line, "неверная цифра в числе");
+            return bad_number(start);
         v = v * (u64)base + (u64)d;
     }
     if (base == 16 && (*p == '.' || *p == 'p' || *p == 'P'))
@@ -501,7 +529,7 @@ static Token *read_number(const char *start)
     if (base != 16 && (*p == '.' || *p == 'e' || *p == 'E' || *p == 'f' || *p == 'F') && !(is_u || is_l))
         return read_float(start);
     if (is_ident2((unsigned char)*p))
-        cc_error_at(g_cur_file, g_cur_line, "неверное число");
+        return bad_number(start);
 
     // C rules: pick the first type the value fits
     if (!is_l && !is_u) {

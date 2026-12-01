@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -253,6 +255,105 @@ namespace WinCC
             if (line < 0) return;
             var m = CompilerMessage.TryParse(OutputBox.GetLineText(line), buildFolder);
             if (m != null) GoToMessage(m);
+        }
+
+        static string FindApiGen()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string p = Path.Combine(baseDir, "apigen.exe");
+            if (File.Exists(p)) return p;
+            p = Path.Combine(baseDir, "tools", "apigen", "apigen.exe");
+            if (File.Exists(p)) return p;
+            var dir = new DirectoryInfo(baseDir);
+            for (int i = 0; i < 4 && dir != null; i++)
+            {
+                p = Path.Combine(dir.FullName, "tools", "apigen", "apigen.exe");
+                if (File.Exists(p)) return p;
+                dir = dir.Parent;
+            }
+            return null;
+        }
+
+        async void GenerateApiDefs()
+        {
+            if (building || Debugging) return;
+
+            string apigen = FindApiGen();
+            if (apigen == null)
+            {
+                MessageBox.Show(Loc.T("ApiGenNotFound"), "WinCC", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string folder;
+            if (project != null)
+                folder = project.Folder;
+            else if (Current != null && Current.Path != null)
+                folder = Path.GetDirectoryName(Current.Path);
+            else
+                folder = AppDomain.CurrentDomain.BaseDirectory;
+
+            string output = Path.Combine(folder, "api_defs.h");
+
+            string wccInclude = Path.Combine(Path.GetDirectoryName(Compiler.WccPath) ?? "", "include");
+            string args = "-all -o \"" + output + "\"";
+            if (Directory.Exists(wccInclude))
+                args += " -wcc \"" + wccInclude + "\"";
+
+            BeginOutput();
+            AppendOutput(Loc.T("ApiGenStarted"));
+            AppendOutput("> apigen " + args);
+
+            building = true;
+            UpdateEmptyState();
+            try
+            {
+                var psi = new ProcessStartInfo(apigen, args)
+                {
+                    WorkingDirectory = folder,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                var p = new Process { StartInfo = psi };
+                p.OutputDataReceived += (s, e) => { if (e.Data != null) Dispatcher.BeginInvoke(new Action(() => AppendOutput(e.Data))); };
+                p.ErrorDataReceived += (s, e) => { if (e.Data != null) Dispatcher.BeginInvoke(new Action(() => AppendOutput(e.Data))); };
+
+                var watch = Stopwatch.StartNew();
+                await Task.Run(() =>
+                {
+                    p.Start();
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    p.WaitForExit();
+                });
+                watch.Stop();
+
+                AppendOutput("");
+                if (p.ExitCode == 0 && File.Exists(output))
+                {
+                    AppendOutput(Loc.F("ApiGenDone", output));
+                    AppendOutput(Loc.F("Seconds", watch.Elapsed.TotalSeconds.ToString("0.00")));
+                    OpenPath(output, true);
+                }
+                else
+                {
+                    AppendOutput(Loc.F("ApiGenFailed", p.ExitCode));
+                }
+                p.Dispose();
+            }
+            catch (Exception ex)
+            {
+                AppendOutput(Loc.F("ApiGenError", ex.Message));
+            }
+            finally
+            {
+                building = false;
+                UpdateEmptyState();
+            }
         }
 
         /// <summary>Вывод и ошибки для снимка окна: как после неудачной сборки.</summary>

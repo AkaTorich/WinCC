@@ -45,7 +45,7 @@ $lines += "    return 0;", "}"
 $more = "tlhelp32.h", "psapi.h", "wtsapi32.h", "shlwapi.h", "urlmon.h", "wininet.h", "wincrypt.h", "strsafe.h"
 $lines = @("#include <windows.h>") + ($more | ForEach-Object { "#include <$_>" }) + @("#include <stdio.h>",
            "#define P(n) printf(""%-56s %lld\n"", #n, (long long)(n))", "int main(void)", "{")
-foreach ($h in $more + "win\types.h") {
+foreach ($h in $more + "win\winsvc.h" + "win\types.h") {
     foreach ($l in Get-Content (Join-Path $root "include\$h") -Encoding UTF8) {
         if ($l -cnotmatch '^#define ([A-Z_][A-Z0-9_]*)[ \t]+(.+)$') { continue }
         $name = $Matches[1]; $value = $Matches[2].Trim()
@@ -58,6 +58,23 @@ foreach ($h in $more + "win\types.h") {
 $lines += "    return 0;", "}"
 [IO.File]::WriteAllLines((Join-Path $out "moreconsts.c"), $lines)
 
+# ipconsts.c: the numbers of iphlpapi.h, icmpapi.h and the headers they take (winsock2.h before windows.h,
+# as MSVC wants it)
+$ip = "ifdef.h", "ipifcons.h", "ipexport.h", "iptypes.h", "ifmib.h", "ipmib.h", "tcpmib.h", "udpmib.h", "iphlpapi.h"
+$lines = @("#include <winsock2.h>", "#include <ws2tcpip.h>", "#include <windows.h>", "#include <iphlpapi.h>",
+           "#include <icmpapi.h>", "#include <stdio.h>",
+           "#define P(n) printf(""%-56s %lld\n"", #n, (long long)(n))", "int main(void)", "{")
+foreach ($h in $ip) {
+    foreach ($l in Get-Content (Join-Path $root "include\$h") -Encoding UTF8) {
+        if ($l -cnotmatch '^#define ([A-Z_][A-Z0-9_]*)[ \t]+(.+)$') { continue }
+        $name = $Matches[1]; $value = $Matches[2].Trim()
+        if ($name -ceq "ANY_SIZE" -or $value -cmatch '"|__AW|^\{|^[A-Za-z_]\w*[a-z]\w*$') { continue }
+        $lines += "    P($name);"
+    }
+}
+$lines += "    return 0;", "}"
+[IO.File]::WriteAllLines((Join-Path $out "ipconsts.c"), $lines)
+
 $progs = @(
     @{ src = (Join-Path $here "sizes.c"); libs = "user32.lib" },
     @{ src = (Join-Path $here "net.c"); libs = "ws2_32.lib winhttp.lib" },
@@ -66,7 +83,9 @@ $progs = @(
     @{ src = (Join-Path $here "nt.c"); libs = "" },
     @{ src = (Join-Path $out "ntconsts.c"); libs = "" },
     @{ src = (Join-Path $here "more.c"); libs = "" },
-    @{ src = (Join-Path $out "moreconsts.c"); libs = "" }
+    @{ src = (Join-Path $out "moreconsts.c"); libs = "" },
+    @{ src = (Join-Path $here "iphlp.c"); libs = "" },
+    @{ src = (Join-Path $out "ipconsts.c"); libs = "" }
 )
 $bad = 0; $count = 0
 foreach ($p in $progs) {

@@ -56,6 +56,7 @@ struct Token {
     void *hideset;              // preprocessor: macros not to expand again
     int unit;                   // the source (translation unit) it is of: 1, 2...; set by cc.c
     int too_wide;               // L'x' beyond 16 bits in Windows: an error once it is used (not in a skipped #if)
+    int bad_num;                // 8bd3, 11d0-...: a preprocessing number that is no C number -- an error once it is used
 };
 
 // ---- types ----
@@ -85,6 +86,7 @@ struct Type {
     Type *next;                 // param list link
     Type *origin;
     int pack;                   // struct/union: #pragma pack in force where it was defined (0 = natural)
+    int decl_align;             // struct/union: struct __declspec(align(n)) tag {...} (0 = none)
     // TY_VLA: its length (an expression), the hidden local that holds its size in bytes;
     // a parameter's length is read in the function's body (vla_tok), where the parameters are seen
     Node *vla_len;
@@ -168,6 +170,7 @@ struct Obj {
     int is_function, is_definition, is_static;
     int is_export;              // __declspec(dllexport): only such names (and main) go to a PE's export table
     int is_naked;               // __declspec(naked): no prologue or epilogue, the body is the asm it has
+    int is_inline;              // its body was written with inline: left out when nothing calls it
     int unit;                  // a file-scope static of a source: its number (1, 2...); 0 = seen by every source
     int is_tls;                 // _Thread_local, __declspec(thread): one per thread (the .tls section)
     int is_selectany;           // __declspec(selectany): several sources may define it, one stays
@@ -205,6 +208,7 @@ extern const char *cc_file_name;
 // The target is Windows (WinCC): long is 4 bytes, wchar_t and L"" are UTF-16,
 // _WIN32/_WIN64/__WINCC__ are defined. 0 = DynastyOS, as it was.
 extern int cc_target_win;
+extern int cc_sdk_mode;         // --sdk: the MinGW-w64 headers of all of Windows are in use
 // Libraries named by #pragma comment(lib, "x") in the sources, in order.
 extern const char *cc_pragma_libs[64];
 extern int cc_pragma_lib_count;
@@ -352,7 +356,9 @@ int cc_build_lib(const CcSource *sources, int count, char **out);
 // A library in source form: #pragma comment(lib, "name") of a compiled unit asks for it; the hook
 // gives its C files (count, 0 = it is a DLL), they are compiled as library units too.
 extern int (*cc_source_lib)(const char *name, const CcSource **files);
-extern int cc_pragma_manifest;      // #pragma comment(linker, "/MANIFEST"): the program asks for WinCC's manifest
+// --sdk: a GUID the headers only declare (IID_IUnknown, CLSID_..., FOLDERID_...): its 16 bytes, or 0
+extern const unsigned char *(*cc_guid_of)(const char *name, int len);
+extern int cc_pragma_manifest;     // #pragma comment(linker, "/MANIFEST"): the program asks for WinCC's manifest
 extern int cc_pragma_subsystem;     // #pragma comment(linker, "/SUBSYSTEM:WINDOWS|CONSOLE"): 2 or 3, 0 = none
 char *cc_strip_unused(const char *asm_text);    // strip.c: without the .gc pieces nothing reaches
 char *cc_peephole(const char *asm_text);        // peephole.c: push/pop pairs into moves, jumps to the next line out
