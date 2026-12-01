@@ -3129,20 +3129,21 @@ static Node *primary(Token **rest, Token *tok)
         return new_node(ND_NULL_EXPR, start);
     }
     if (cc_equal(tok, "__strhash") && cc_equal(tok->next, "(")) {
-        // __strhash("имя") -> константа djb2 имени, посчитанная при компиляции.
+        // __strhash("имя") -> константа djb2 имени (64 бита), посчитанная при компиляции.
         // Хеш тот же, что у рантайма: h = 5381; h = h*33 + байт; по символам до нуля.
+        // 64 бита — чтобы не было коллизий с другими экспортами DLL.
         Token *str = tok->next->next;
         if (str->kind != TK_STR || str->str_kind != STR_PLAIN)
             cc_error_tok(str, "__strhash ждёт обычную строку в кавычках");
         Token *after;
         Token *s = join_strings(&after, str);
-        unsigned int hash = 5381u;
+        unsigned long long hash = 5381ULL;
         int len = s->str_len > 0 ? s->str_len - 1 : 0;   // без завершающего нуля
         for (int i = 0; i < len; i++)
             hash = ((hash << 5) + hash) + (unsigned char)s->str[i];
         *rest = cc_skip(after, ")");
-        Node *node = new_num((long)(unsigned long)hash, start);
-        node->ty = ty_uint;
+        Node *node = new_num((i64)hash, start);
+        node->ty = ty_ulong;
         return node;
     }
     if (tok->kind == TK_IDENT && g_current_fn && (cc_equal(tok, "__func__") || cc_equal(tok, "__FUNCTION__"))) {
