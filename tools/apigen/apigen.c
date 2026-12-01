@@ -213,10 +213,100 @@ static int macro_defined(const char *name)
     static const char *def[] = {
         "_WIN32", "_WIN64", "_M_X64", "_M_AMD64", "__WINCC__", "__WINCC_SDK__",
         "_MSC_VER", "_MSC_EXTENSIONS", "__x86_64", "__x86_64__", "__amd64", "__amd64__",
-        "WIN32", "_INTEGRAL_MAX_BITS", 0 };
+        "WIN32", "_INTEGRAL_MAX_BITS", "_AMD64_",
+        "_WIN32_WINNT", "WINVER", "_WIN32_IE", "NTDDI_VERSION",    // the version macros api.h sets
+        0 };
     for (int i = 0; def[i]; i++)
         if (strcmp(def[i], name) == 0) return 1;
     return 0;
+}
+
+// a macro's value for #if: 0 if not defined; the version macros get a high value so "_WIN32_WINNT
+// >= 0x0600" is true; any other defined macro counts as 1.
+static long macro_value(const char *name)
+{
+    if (!strcmp(name, "_WIN32_WINNT") || !strcmp(name, "WINVER") || !strcmp(name, "_WIN32_IE"))
+        return 0x0A00;
+    if (!strcmp(name, "NTDDI_VERSION")) return 0x0A000000L;
+    return macro_defined(name) ? 1 : 0;
+}
+
+// a tiny evaluator for #if expressions: defined(X), !defined(X), &&, ||, (), numbers, identifiers
+// and the comparisons >= <= > < == !=. Enough to tell which declarations a header really gives.
+static const char *g_pp;
+static long pp_or(void);
+
+static void pp_skip(void) { while (*g_pp == ' ' || *g_pp == '\t') g_pp++; }
+
+static long pp_primary(void)
+{
+    pp_skip();
+    if (*g_pp == '!') { g_pp++; return !pp_primary(); }
+    if (*g_pp == '(') { g_pp++; long v = pp_or(); pp_skip(); if (*g_pp == ')') g_pp++; return v; }
+    if (!strncmp(g_pp, "defined", 7) && !(g_pp[7] >= 'A')) {
+        g_pp += 7; pp_skip();
+        int par = 0; if (*g_pp == '(') { par = 1; g_pp++; pp_skip(); }
+        char n[128]; int i = 0;
+        while (i < 127 && (isalnum((unsigned char)*g_pp) || *g_pp == '_')) n[i++] = *g_pp++;
+        n[i] = 0; pp_skip(); if (par && *g_pp == ')') g_pp++;
+        return macro_defined(n) ? 1 : 0;
+    }
+    if (isdigit((unsigned char)*g_pp)) {
+        long v = strtol(g_pp, (char **)&g_pp, 0);
+        while (*g_pp == 'L' || *g_pp == 'l' || *g_pp == 'U' || *g_pp == 'u') g_pp++;
+        return v;
+    }
+    if (isalpha((unsigned char)*g_pp) || *g_pp == '_') {
+        char n[128]; int i = 0;
+        while (i < 127 && (isalnum((unsigned char)*g_pp) || *g_pp == '_')) n[i++] = *g_pp++;
+        n[i] = 0;
+        pp_skip();
+        if (*g_pp == '(') {     // a function-like macro, e.g. WINAPI_FAMILY_PARTITION(...): skip its
+            int d = 0;          // arguments and treat it as true (we build for the desktop)
+            do { if (*g_pp == '(') d++; else if (*g_pp == ')') d--; g_pp++; } while (*g_pp && d > 0);
+            return 1;
+        }
+        return macro_value(n);
+    }
+    if (*g_pp) g_pp++;      // an unknown character
+    return 0;
+}
+
+static long pp_cmp(void)
+{
+    long v = pp_primary();
+    for (;;) {
+        pp_skip();
+        if (!strncmp(g_pp, ">=", 2)) { g_pp += 2; v = v >= pp_primary(); }
+        else if (!strncmp(g_pp, "<=", 2)) { g_pp += 2; v = v <= pp_primary(); }
+        else if (!strncmp(g_pp, "==", 2)) { g_pp += 2; v = v == pp_primary(); }
+        else if (!strncmp(g_pp, "!=", 2)) { g_pp += 2; v = v != pp_primary(); }
+        else if (*g_pp == '>') { g_pp++; v = v > pp_primary(); }
+        else if (*g_pp == '<') { g_pp++; v = v < pp_primary(); }
+        else break;
+    }
+    return v;
+}
+
+static long pp_and(void)
+{
+    long v = pp_cmp();
+    for (;;) { pp_skip(); if (!strncmp(g_pp, "&&", 2)) { g_pp += 2; long r = pp_cmp(); v = v && r; } else break; }
+    return v;
+}
+
+static long pp_or(void)
+{
+    long v = pp_and();
+    for (;;) { pp_skip(); if (!strncmp(g_pp, "||", 2)) { g_pp += 2; long r = pp_and(); v = v || r; } else break; }
+    return v;
+}
+
+// the whole #if / #elif condition (the text after the keyword): true or false
+static int pp_eval(const char *expr)
+{
+    g_pp = expr;
+    return pp_or() != 0;
 }
 
 // Is the #if/#ifdef/#ifndef line true? Only the simple, certain cases prune a branch; anything
@@ -265,9 +355,21 @@ static int cond_value(const char *d, int *known)
 // only compile under C++ or as part of another file. Functions found only in these get no typedef.
 static int header_denied(const char *base)
 {
-    static const char *deny[] = { "ole.h", "oleg.h", "dde.h", "ddeml.h", "winnls32.h", 0 };
+    static const char *deny[] = {
+        "ole.h", "oleg.h", "dde.h", "ddeml.h", "winnls32.h",
+        // the C library: WinCC uses its OWN headers for these (not MinGW's), so a function MinGW
+        // declares here may not be declared the same when api.h compiles -- leave those general
+        "stdio.h", "stdlib.h", "string.h", "wchar.h", "math.h", "time.h", "ctype.h", "errno.h",
+        "locale.h", "signal.h", "setjmp.h", "malloc.h", "process.h", "io.h", "direct.h", "fcntl.h",
+        "conio.h", "memory.h", "search.h", "mbstring.h", "wctype.h", "assert.h", "stddef.h", "stdarg.h",
+        "sys/stat.h", "sys/types.h", "sys/timeb.h", "sys/utime.h",
+        0 };
     for (int i = 0; deny[i]; i++)
         if (_stricmp(base, deny[i]) == 0) return 1;
+    // corecrt*, _mingw*, vadefs, crtdefs -- the CRT's own plumbing
+    if (!_strnicmp(base, "corecrt", 7) || !_strnicmp(base, "_mingw", 6) ||
+        !_stricmp(base, "vadefs.h") || !_stricmp(base, "crtdefs.h"))
+        return 1;
     return 0;
 }
 
@@ -505,14 +607,15 @@ static int is_callconv(const char *tok)
 {
     return (
         strcmp(tok, "WINAPI")     == 0 ||
+        strcmp(tok, "WINAPIV")    == 0 ||       // __cdecl: the varargs ones (wsprintfW...)
         strcmp(tok, "WSAAPI")     == 0 ||
         strcmp(tok, "NTAPI")      == 0 ||
         strcmp(tok, "APIENTRY")   == 0 ||
         strcmp(tok, "CALLBACK")   == 0 ||
         strcmp(tok, "__stdcall")  == 0 ||
         strcmp(tok, "__cdecl")    == 0 ||
-        strcmp(tok, "PASCAL")     == 0 ||
-        strcmp(tok, "STDMETHODCALLTYPE") == 0
+        strcmp(tok, "WINAPI_INLINE") == 0 ||
+        strcmp(tok, "PASCAL")     == 0
     );
 }
 
@@ -730,7 +833,41 @@ static void scan_header(const char *path)
         p = nl + 1;
     }
 
+    // honor #if/#ifdef/#else/#endif: only functions in an active region are real declarations
+    // (so one behind "#if defined(WINBASE_DECLARE_RESTORE_LAST_ERROR)" is skipped)
+    int active[64], taken[64], depth = 0;
     for (int i = 0; i < nlines; i++) {
+        char *dl = lines[i];
+        while (*dl == ' ' || *dl == '\t') dl++;
+        if (*dl == '#') {
+            char *d = dl + 1;
+            while (*d == ' ' || *d == '\t') d++;
+            int on = 1;
+            for (int k = 0; k < depth; k++) if (!active[k]) { on = 0; break; }
+            if (strncmp(d, "ifdef", 5) == 0 && depth < 63) {
+                char *n = d + 5; while (*n == ' ' || *n == '\t') n++;
+                char nm[128]; int j = 0; while (j < 127 && (isalnum((unsigned char)*n) || *n == '_')) nm[j++] = *n++;
+                nm[j] = 0; active[depth] = on && macro_defined(nm); taken[depth] = active[depth]; depth++;
+            } else if (strncmp(d, "ifndef", 6) == 0 && depth < 63) {
+                char *n = d + 6; while (*n == ' ' || *n == '\t') n++;
+                char nm[128]; int j = 0; while (j < 127 && (isalnum((unsigned char)*n) || *n == '_')) nm[j++] = *n++;
+                nm[j] = 0; active[depth] = on && !macro_defined(nm); taken[depth] = active[depth]; depth++;
+            } else if (strncmp(d, "if", 2) == 0 && depth < 63) {
+                active[depth] = on && pp_eval(d + 2); taken[depth] = active[depth]; depth++;
+            } else if (strncmp(d, "elif", 4) == 0 && depth > 0) {
+                int par = 1; for (int k = 0; k < depth - 1; k++) if (!active[k]) par = 0;
+                active[depth - 1] = par && !taken[depth - 1] && pp_eval(d + 4);
+                if (active[depth - 1]) taken[depth - 1] = 1;
+            } else if (strncmp(d, "else", 4) == 0 && depth > 0) {
+                int par = 1; for (int k = 0; k < depth - 1; k++) if (!active[k]) par = 0;
+                active[depth - 1] = par && !taken[depth - 1];
+            } else if (strncmp(d, "endif", 5) == 0 && depth > 0) {
+                depth--;
+            }
+            continue;
+        }
+        { int on = 1; for (int k = 0; k < depth; k++) if (!active[k]) { on = 0; break; } if (!on) continue; }
+
         // quick check: does this line contain '(' ?
         if (!strchr(lines[i], '(')) continue;
 
@@ -775,8 +912,12 @@ static void scan_header(const char *path)
             char *words[64]; int nw = 0;
             for (char *w = strtok(head, " \t"); w && nw < 64; w = strtok(0, " \t"))
                 words[nw++] = w;
+            // a C++ method (virtual RET WINAPI Name(...) = 0) is not a free function: &Name would
+            // not compile. Skip anything with "virtual".
+            int is_method = 0;
+            for (int w = 0; w < nw; w++) if (!strcmp(words[w], "virtual")) is_method = 1;
             // words[nw-1] is the name; words[nw-2] should be the calling convention
-            if (nw >= 2 && is_callconv(words[nw - 2]) && !strcmp(words[nw - 1], fname)) {
+            if (!is_method && nw >= 2 && is_callconv(words[nw - 2]) && !strcmp(words[nw - 1], fname)) {
                 strncpy(callconv, words[nw - 2], 63);
                 rettype[0] = 0;
                 for (int w = 0; w < nw - 2; w++) {
@@ -827,13 +968,14 @@ static void scan_header(const char *path)
         int plen = 0;
         int found_end = 0;
         int pdepth = 0;
+        char *after_end = 0;
         for (int pl = i; pl < nlines && pl < i + 40; pl++) {
             char *ln = lines[pl];
             char *start = (pl == i) ? (c + 1) : ln;
             for (char *s = start; *s; s++) {
                 if (*s == '(') pdepth++;
                 else if (*s == ')') {
-                    if (pdepth == 0) { found_end = 1; break; }
+                    if (pdepth == 0) { found_end = 1; after_end = s + 1; break; }
                     pdepth--;
                 }
                 if (*s == '\r' || *s == '\n') continue;
@@ -845,6 +987,10 @@ static void scan_header(const char *path)
         params_raw[plen] = 0;
 
         if (!found_end) continue;
+        // a real declaration ends in ';' right after the ')': not "= 0" (a C++ pure method), not
+        // "{" (an inline body), not "const"/"throw" (C++). &Name is a function only for a plain decl.
+        while (after_end && (*after_end == ' ' || *after_end == '\t')) after_end++;
+        if (!after_end || *after_end != ';') continue;
 
         // split params by ',' and extract types (manual split, no strtok)
         char clean[1024] = "";
@@ -1068,6 +1214,15 @@ int main(int argc, char **argv)
 
     name_ht_init();
 
+    // the headers windows.h itself pulls in: the functions declared there get their exact type
+    // (__typeof__(&Name), so __cdecl and varargs like wsprintfW are right); everything else gets
+    // the general callable type. Only these are reachable with just #include <windows.h>.
+    if (mingw_inc[0]) {
+        scan_closure(mingw_inc, "windows.h");
+        scan_closure(mingw_inc, "intrin.h");
+        fprintf(stderr, "windows.h declares from %d headers\n", g_closure_n);
+    }
+
     if (wcc_path[0] && !mingw_inc[0]) {
         g_wcc_mode = 1;
         memset(g_type_ht, 0, sizeof(g_type_ht));
@@ -1189,7 +1344,8 @@ int main(int argc, char **argv)
 
     g_headers_scanned = 0;
     if (mingw_inc[0]) {
-        // nothing to scan: every function gets the general callable type, so no prototype is needed
+        // mark which exports windows.h declares (those get the exact type)
+        for (int k = 0; k < g_closure_n; k++) { scan_header(g_closure[k]); g_headers_scanned++; }
     } else {
         fprintf(stderr, "Scanning SDK headers...\n");
         scan_dir(sdk_path);
@@ -1238,10 +1394,12 @@ int main(int argc, char **argv)
     fprintf(out, "// Hash: djb2    Calling convention: WINAPI (__stdcall)\n");
     fprintf(out, "#pragma once\n\n");
     if (mingw_inc[0]) {
-        // Only windows.h and intrin.h -- for the resolver (IMAGE_* and __readgsqword) and the common
-        // types. Every function is called as API(Name)(args): its t_Name is a general pointer, so no
-        // subsystem header has to be included and nothing can clash. Cast the arguments and the result
-        // as the function needs (its real signature is in the Windows headers).
+        // Only windows.h and intrin.h. A function windows.h declares keeps its exact type
+        // (t_Name = pointer to the real function); the rest get a general callable pointer. So no
+        // subsystem header is included and nothing can clash, yet the common functions -- including
+        // the __cdecl/varargs ones like wsprintfW -- are typed right. Call every one as API(Name)(args).
+        fprintf(out, "#ifndef _WIN32_WINNT\n#define _WIN32_WINNT 0x0A00\n#endif\n");
+        fprintf(out, "#ifndef WINVER\n#define WINVER 0x0A00\n#endif\n");
         fprintf(out, "#include <windows.h>\n");
         fprintf(out, "#include <intrin.h>\n\n");
     } else {
@@ -1309,14 +1467,19 @@ int main(int argc, char **argv)
 
             fprintf(out, "\n");
 
-            // a typedef for EVERY function, so API(Name)(args) works for all of them: a general
-            // pointer you can call with any arguments and cast the result of -- `void *(WINAPI *)()`.
+            // a typedef for EVERY function, so API(Name)(args) works for all of them: the exact type
+            // when windows.h declares it (__cdecl and varargs come out right), else a general pointer
+            // you can call with any arguments and cast the result of -- `void *(WINAPI *)()`.
             for (int j = i; j < g_count && _stricmp(g_entries[j].dll, cur_dll) == 0; j++) {
-                if (mingw_inc[0])
-                    fprintf(out, "typedef void *(WINAPI *t_%s)();\n", g_entries[j].name);
-                else if (g_entries[j].has_proto)
+                if (mingw_inc[0]) {
+                    if (g_entries[j].has_proto)
+                        fprintf(out, "typedef __typeof__(&%s) t_%s;\n", g_entries[j].name, g_entries[j].name);
+                    else
+                        fprintf(out, "typedef void *(WINAPI *t_%s)();\n", g_entries[j].name);
+                } else if (g_entries[j].has_proto) {
                     fprintf(out, "typedef %-10s(WINAPI *t_%s)(%s);\n",
                         g_entries[j].ret_type, g_entries[j].name, g_entries[j].params);
+                }
             }
             fprintf(out, "\n");
         }
