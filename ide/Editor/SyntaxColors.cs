@@ -13,7 +13,7 @@ namespace WinCC.Editor
     /// </summary>
     public static class SyntaxColors
     {
-        static readonly Brush[] brushes = new Brush[10];
+        static readonly Brush[] brushes = new Brush[11];
 
         public static Brush CurrentLine { get; private set; }
         public static Brush ErrorLine { get; private set; }
@@ -60,6 +60,7 @@ namespace WinCC.Editor
             brushes[(int)TokenKind.Comment] = Make(dim);
             brushes[(int)TokenKind.Number] = Make(warning);
             brushes[(int)TokenKind.Preprocessor] = Make(Mix(danger, text, 0.3));
+            brushes[(int)TokenKind.ApiName] = Make(warning);   // имя функции в API(...) — оранжевым
 
             Text = brushes[(int)TokenKind.Plain];
             Dim = Make(dim);

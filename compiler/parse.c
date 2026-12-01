@@ -3128,6 +3128,23 @@ static Node *primary(Token **rest, Token *tok)
         *rest = cc_skip(tok, ")");
         return new_node(ND_NULL_EXPR, start);
     }
+    if (cc_equal(tok, "__strhash") && cc_equal(tok->next, "(")) {
+        // __strhash("имя") -> константа djb2 имени, посчитанная при компиляции.
+        // Хеш тот же, что у рантайма: h = 5381; h = h*33 + байт; по символам до нуля.
+        Token *str = tok->next->next;
+        if (str->kind != TK_STR || str->str_kind != STR_PLAIN)
+            cc_error_tok(str, "__strhash ждёт обычную строку в кавычках");
+        Token *after;
+        Token *s = join_strings(&after, str);
+        unsigned int hash = 5381u;
+        int len = s->str_len > 0 ? s->str_len - 1 : 0;   // без завершающего нуля
+        for (int i = 0; i < len; i++)
+            hash = ((hash << 5) + hash) + (unsigned char)s->str[i];
+        *rest = cc_skip(after, ")");
+        Node *node = new_num((long)(unsigned long)hash, start);
+        node->ty = ty_uint;
+        return node;
+    }
     if (tok->kind == TK_IDENT && g_current_fn && (cc_equal(tok, "__func__") || cc_equal(tok, "__FUNCTION__"))) {
         // the name of the function it is in: static const char __func__[] = "name"
         Token *n = g_current_fn->tok;

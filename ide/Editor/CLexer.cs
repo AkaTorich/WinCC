@@ -4,7 +4,7 @@ namespace WinCC.Editor
 {
     /// <summary>Что за кусок текста — от этого зависит его цвет.</summary>
     /// Function — вызов функции, FunctionDecl — её объявление или определение (и макрос с параметрами).
-    public enum TokenKind : byte { Plain, Keyword, Type, Constant, String, Comment, Number, Preprocessor, Function, FunctionDecl }
+    public enum TokenKind : byte { Plain, Keyword, Type, Constant, String, Comment, Number, Preprocessor, Function, FunctionDecl, ApiName }
 
     public struct Token
     {
@@ -178,6 +178,11 @@ namespace WinCC.Editor
                     else if (types.Contains(word) || (knownTypes != null && knownTypes.Contains(word))) kind = TokenKind.Type;
                     else if (constants.Contains(word)) kind = TokenKind.Constant;
                     else if (directive && (word == "defined" || word == "__has_include")) kind = TokenKind.Preprocessor;
+                    // имя функции внутри макроса API(Имя) — своим цветом
+                    else if (!prevWord && prev == "(" && prev2Word && prev2 == "API")
+                    {
+                        kind = TokenKind.ApiName;
+                    }
                     else
                     {
                         // имя перед «(» — функция: объявление (перед ним тип, или оно с начала строки, или #define)
