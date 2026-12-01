@@ -39,6 +39,7 @@ typedef struct {
     unsigned int hash;
     char ret_type[64];
     char params[1024];
+    char header[64];        // the header that declares it (for the #include list)
     int  has_proto;
 } ApiEntry;
 
@@ -176,16 +177,17 @@ static void scan_wcc_header(const char *path)
 // the type filter (type_add) and the prototype scan both work on exactly these, so every
 // typedef kept uses only types that #include <windows.h> + <intrin.h> really define.
 
-static char g_seen_hdr[4096][64];
+#define MAX_HDRS 16384
+static char g_seen_hdr[MAX_HDRS][64];
 static int g_seen_hdr_n;
-static char g_closure[4096][MAX_PATH];
+static char g_closure[MAX_HDRS][MAX_PATH];
 static int g_closure_n;
 
 static int hdr_seen(const char *name)
 {
     for (int i = 0; i < g_seen_hdr_n; i++)
         if (_stricmp(g_seen_hdr[i], name) == 0) return 1;
-    if (g_seen_hdr_n < 4096) { strncpy(g_seen_hdr[g_seen_hdr_n], name, 63); g_seen_hdr[g_seen_hdr_n++][63] = 0; }
+    if (g_seen_hdr_n < MAX_HDRS) { strncpy(g_seen_hdr[g_seen_hdr_n], name, 63); g_seen_hdr[g_seen_hdr_n++][63] = 0; }
     return 0;
 }
 
@@ -259,6 +261,19 @@ static int cond_value(const char *d, int *known)
     return 1;
 }
 
+// headers never pulled into the closure: OLE1 (ole.h/oleg) clashes with ole2.h, and a few that
+// only compile under C++ or as part of another file. Functions found only in these get no typedef.
+static int header_denied(const char *base)
+{
+    static const char *deny[] = { "ole.h", "oleg.h", "dde.h", "ddeml.h", "winnls32.h", 0 };
+    for (int i = 0; deny[i]; i++)
+        if (_stricmp(base, deny[i]) == 0) return 1;
+    return 0;
+}
+
+// Every header reachable from a seed, following ALL #include lines (no #if guessing -- the
+// compiler decides what is really defined; we just want to reach every Win32 header). Each is
+// added to g_closure, which is then both the type source and the list of headers to scan/emit.
 static void scan_closure(const char *inc, const char *seed)
 {
     char base[64];
@@ -266,47 +281,25 @@ static void scan_closure(const char *inc, const char *seed)
     const char *bslash = strrchr(seed, '\\');
     const char *b = slash > bslash ? slash : bslash;
     strncpy(base, b ? b + 1 : seed, 63); base[63] = 0;
+    if (header_denied(base)) return;
     if (hdr_seen(base)) return;
     char path[MAX_PATH];
     if (!find_header(inc, base, path, MAX_PATH)) return;
-    if (g_closure_n < 4096) { strncpy(g_closure[g_closure_n], path, MAX_PATH - 1); g_closure[g_closure_n++][MAX_PATH - 1] = 0; }
+    if (g_closure_n < MAX_HDRS) { strncpy(g_closure[g_closure_n], path, MAX_PATH - 1); g_closure[g_closure_n++][MAX_PATH - 1] = 0; }
 
     long sz;
     char *buf = read_file(path, &sz);
     if (!buf) return;
-    // honor #if/#ifdef/#else/#endif: a branch that is certainly false is not followed (so ole.h
-    // behind "#ifdef INC_OLE1" is skipped, but the #else with ole2.h is taken)
-    int active[64]; int taken[64]; int depth = 0;   // active[d]=this branch on, taken[d]=some branch already true
     char *p = buf;
     while (*p) {
         char *nl = strchr(p, '\n');
         if (nl) *nl = 0;
         char *t = p;
         while (*t == ' ' || *t == '\t') t++;
-        int on = 1;
-        for (int d = 0; d < depth; d++) if (!active[d]) { on = 0; break; }
         if (t[0] == '#') {
             char *d = t + 1;
             while (*d == ' ' || *d == '\t') d++;
-            if ((strncmp(d, "if", 2) == 0) && depth < 63) {
-                int parent_on = on;
-                int known, v = cond_value(d, &known);
-                active[depth] = parent_on && v;
-                taken[depth] = active[depth];
-                depth++;
-            } else if (strncmp(d, "elif", 4) == 0 && depth > 0) {
-                int parent_on = 1;
-                for (int k = 0; k < depth - 1; k++) if (!active[k]) { parent_on = 0; break; }
-                int known, v = cond_value(d + 2, &known);   // reuse: "if"+rest
-                active[depth - 1] = parent_on && !taken[depth - 1] && v;
-                if (active[depth - 1]) taken[depth - 1] = 1;
-            } else if (strncmp(d, "else", 4) == 0 && depth > 0) {
-                int parent_on = 1;
-                for (int k = 0; k < depth - 1; k++) if (!active[k]) { parent_on = 0; break; }
-                active[depth - 1] = parent_on && !taken[depth - 1];
-            } else if (strncmp(d, "endif", 5) == 0 && depth > 0) {
-                depth--;
-            } else if (on && strncmp(d, "include", 7) == 0) {
+            if (strncmp(d, "include", 7) == 0) {
                 char *q = d + 7;
                 while (*q == ' ' || *q == '\t') q++;
                 char close = *q == '<' ? '>' : *q == '"' ? '"' : 0;
@@ -429,6 +422,16 @@ static int enum_exports(const char *dllname)
     return added;
 }
 
+// an export usable as API(Name): a C identifier (no '$', '@', '?' -- those can't be t_Name / H_Name)
+static int is_c_name(const char *s)
+{
+    if (!((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || *s == '_')) return 0;
+    for (const char *p = s; *p; p++)
+        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_'))
+            return 0;
+    return 1;
+}
+
 // the file offset of an RVA, by the section table
 static DWORD disk_rva_to_off(const IMAGE_SECTION_HEADER *sec, int nsec, DWORD rva)
 {
@@ -472,8 +475,7 @@ static int enum_exports_disk(const char *dllname)
         DWORD so = disk_rva_to_off(sec, nsec, *(DWORD *)(d + no + i * 4));
         if (!so || so >= (DWORD)sz) continue;
         const char *fname = (const char *)d + so;
-        if (fname[0] == '_' || fname[0] == '?' || fname[0] == '#') continue;
-        if (strchr(fname, '@')) continue;
+        if (!is_c_name(fname)) continue;            // t_Name / H_Name must be a C identifier
         if (name_ht_find(fname) >= 0) continue;     // already from an earlier DLL
         strncpy(g_entries[g_count].name, fname, 255);
         strncpy(g_entries[g_count].dll, dllname, 63);
@@ -709,6 +711,9 @@ static void scan_header(const char *path)
     long sz;
     char *buf = read_file(path, &sz);
     if (!buf) return;
+    // the header's own name, to remember which one declares each function
+    const char *hslash = strrchr(path, '\\');
+    const char *hbase = hslash ? hslash + 1 : path;
 
     // split into lines
     int max_lines = 200000;
@@ -885,6 +890,7 @@ static void scan_header(const char *path)
 
         strncpy(g_entries[idx].ret_type, rettype, 63);
         strncpy(g_entries[idx].params, clean, 1023);
+        strncpy(g_entries[idx].header, hbase, 63);
         g_entries[idx].has_proto = 1;
     }
 
@@ -1062,24 +1068,10 @@ int main(int argc, char **argv)
 
     name_ht_init();
 
-    if (wcc_path[0]) {
+    if (wcc_path[0] && !mingw_inc[0]) {
         g_wcc_mode = 1;
         memset(g_type_ht, 0, sizeof(g_type_ht));
-        if (mingw_inc[0]) {
-            // the types the api_defs.h header set (g_api_headers) really gives -- every header
-            // reachable from them, honoring #if, so a kept typedef uses only available types
-            for (int s = 0; g_api_headers[s]; s++)
-                scan_closure(mingw_inc, g_api_headers[s]);
-            fprintf(stderr, "header closure: %d headers\n", g_closure_n);
-            if (getenv("APIGEN_DEBUG"))
-                for (int k = 0; k < g_closure_n; k++) {
-                    const char *b = strrchr(g_closure[k], '\\');
-                    fprintf(stderr, "   %s\n", b ? b + 1 : g_closure[k]);
-                }
-            for (int k = 0; k < g_closure_n; k++)
-                scan_wcc_header(g_closure[k]);
-        } else
-            scan_wcc_dir(wcc_path);
+        scan_wcc_dir(wcc_path);
         type_add("WINAPI"); type_add("CALLBACK"); type_add("APIENTRY");
         type_add("VOID"); type_add("PVOID"); type_add("LPVOID");
         type_add("BOOL"); type_add("DWORD"); type_add("WORD"); type_add("BYTE");
@@ -1197,11 +1189,7 @@ int main(int argc, char **argv)
 
     g_headers_scanned = 0;
     if (mingw_inc[0]) {
-        // prototypes from exactly the headers the api_defs.h set includes (the closure): their
-        // types are all available there, so every typedef compiles -- and it is far fewer files to
-        // read than the whole MinGW tree (winrt, GL...)
-        fprintf(stderr, "Scanning %d headers for prototypes...\n", g_closure_n);
-        for (int k = 0; k < g_closure_n; k++) { scan_header(g_closure[k]); g_headers_scanned++; }
+        // nothing to scan: every function gets the general callable type, so no prototype is needed
     } else {
         fprintf(stderr, "Scanning SDK headers...\n");
         scan_dir(sdk_path);
@@ -1223,13 +1211,13 @@ int main(int argc, char **argv)
     int found = 0, filtered = 0;
     for (i = 0; i < g_count; i++) {
         if (!g_entries[i].has_proto) continue;
-        if (g_wcc_mode && !typedef_types_ok(g_entries[i].ret_type, g_entries[i].params))
+        if (g_wcc_mode && !mingw_inc[0] && !typedef_types_ok(g_entries[i].ret_type, g_entries[i].params))
             { filtered++; continue; }
         found++;
     }
     fprintf(stderr, "Headers scanned: %d\n", g_headers_scanned);
     fprintf(stderr, "Prototypes found: %d / %d\n", found, g_count);
-    if (g_wcc_mode) fprintf(stderr, "Filtered out (unknown types): %d\n", filtered);
+    if (g_wcc_mode && !mingw_inc[0]) fprintf(stderr, "Filtered out (unknown types): %d\n", filtered);
     fprintf(stderr, "\n");
 
     qsort(g_entries, g_count, sizeof(ApiEntry), cmp_entry);
@@ -1250,18 +1238,12 @@ int main(int argc, char **argv)
     fprintf(out, "// Hash: djb2    Calling convention: WINAPI (__stdcall)\n");
     fprintf(out, "#pragma once\n\n");
     if (mingw_inc[0]) {
-        // some headers need these set before they are included (the security headers ask for a
-        // SECURITY_WIN32 role; the version opens up the newer APIs)
-        fprintf(out, "#ifndef _WIN32_WINNT\n#define _WIN32_WINNT 0x0A00\n#endif\n");
-        fprintf(out, "#ifndef WINVER\n#define WINVER 0x0A00\n#endif\n");
-        fprintf(out, "#ifndef SECURITY_WIN32\n#define SECURITY_WIN32\n#endif\n\n");
-        // the subsystem headers that declare these functions and define their types; only the ones
-        // that exist here, so the file compiles on any WinCC
-        char hp[MAX_PATH];
-        for (int s = 0; g_api_headers[s]; s++)
-            if (find_header(mingw_inc, g_api_headers[s], hp, MAX_PATH))
-                fprintf(out, "#include <%s>\n", g_api_headers[s]);
-        fprintf(out, "\n");
+        // Only windows.h and intrin.h -- for the resolver (IMAGE_* and __readgsqword) and the common
+        // types. Every function is called as API(Name)(args): its t_Name is a general pointer, so no
+        // subsystem header has to be included and nothing can clash. Cast the arguments and the result
+        // as the function needs (its real signature is in the Windows headers).
+        fprintf(out, "#include <windows.h>\n");
+        fprintf(out, "#include <intrin.h>\n\n");
     } else {
         fprintf(out, "#include <windows.h>\n");
         fprintf(out, "#include <intrin.h>\n\n");
@@ -1327,13 +1309,14 @@ int main(int argc, char **argv)
 
             fprintf(out, "\n");
 
-            // typedefs (only those with prototypes; in wcc mode, skip unknown types)
+            // a typedef for EVERY function, so API(Name)(args) works for all of them: a general
+            // pointer you can call with any arguments and cast the result of -- `void *(WINAPI *)()`.
             for (int j = i; j < g_count && _stricmp(g_entries[j].dll, cur_dll) == 0; j++) {
-                if (!g_entries[j].has_proto) continue;
-                if (g_wcc_mode && !typedef_types_ok(g_entries[j].ret_type, g_entries[j].params))
-                    continue;
-                fprintf(out, "typedef %-10s(WINAPI *t_%s)(%s);\n",
-                    g_entries[j].ret_type, g_entries[j].name, g_entries[j].params);
+                if (mingw_inc[0])
+                    fprintf(out, "typedef void *(WINAPI *t_%s)();\n", g_entries[j].name);
+                else if (g_entries[j].has_proto)
+                    fprintf(out, "typedef %-10s(WINAPI *t_%s)(%s);\n",
+                        g_entries[j].ret_type, g_entries[j].name, g_entries[j].params);
             }
             fprintf(out, "\n");
         }
