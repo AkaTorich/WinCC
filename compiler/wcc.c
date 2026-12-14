@@ -242,24 +242,39 @@ static int is_source_lib(const char *name)
     return 0;
 }
 
+// Collect C files under `dir` recursively (one level of subfolders is enough for
+// pq\mlkem1024, pq\mldsa87, pq\sphincs, pq\common inside lib\hcrypt).
+static void collect_c_files(const char *dir, CcSource *list, int cap, int *n)
+{
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(wide(cc_format("%s\\*", dir)), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        char *name = utf8(fd.cFileName);
+        if (name[0] == '.') continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            collect_c_files(cc_format("%s\\%s", dir, name), list, cap, n);
+            continue;
+        }
+        int len = (int)strlen(name);
+        if (len > 2 && name[len - 2] == '.' && (name[len - 1] == 'c' || name[len - 1] == 'C'))
+            if (*n < cap)
+                list[(*n)++].name = cc_format("%s\\%s", dir, name);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 static int source_lib(const char *name, const CcSource **files)
 {
     char *dir = cc_format("%s\\lib\\%s", g_home, name);
     if (is_source_lib(name) || g_source_count >= 16 || !exists(cc_format("%s\\.", dir)))
         return 0;
     g_source_names[g_source_count++] = name;
-    // its C files in name order, so every build is the same
-    static CcSource list[64];
+    // its C files in name order, so every build is the same — now from
+    // the folder and every subfolder under it
+    static CcSource list[256];
     int n = 0;
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(wide(cc_format("%s\\*.c", dir)), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (n < 64)
-                list[n++].name = cc_format("%s\\%s", dir, utf8(fd.cFileName));
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
+    collect_c_files(dir, list, 256, &n);
     CcSource *own = cc_alloc(sizeof(CcSource) * (size_t)(n ? n : 1));
     for (int i = 0; i < n; i++) {
         int k = i;

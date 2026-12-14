@@ -3,6 +3,12 @@
 // (Windows CNG, DPAPI, GZipStream). Библиотека — исходниками в lib\hcrypt, wcc подключает её сам.
 // AES и GCM идут командами процессора (AES-NI, PCLMULQDQ), если они есть, иначе таблицами.
 //
+// Пост-квантовые алгоритмы (стандарт NIST 2024, самый стойкий уровень 5):
+//   ML-KEM-1024  (FIPS 203, бывш. Kyber-1024) — обмен ключами, 256-бит квантовой стойкости.
+//   ML-DSA-87    (FIPS 204, бывш. Dilithium5) — подписи.
+//   SLH-DSA-SHA2-256s (FIPS 205, SPHINCS+) — подписи только на хешах, ультра-консервативно.
+// Эталонный код взят из PQClean (lib\hcrypt\pq\, Public Domain CC0).
+//
 //   #include <hcrypt.h>
 //   unsigned char key[32], nonce[12], tag[16];
 //   random_bytes(key, 32); random_bytes(nonce, 12);
@@ -71,6 +77,45 @@ typedef struct HcDeflate deflate_ctx;
 deflate_ctx *deflate_new(void);
 long long deflate_piece(deflate_ctx *z, const void *in, long long n, int last, void *out, long long cap);
 void deflate_free(deflate_ctx *z);
+// --- ПОСТ-КВАНТОВЫЕ АЛГОРИТМЫ (NIST FIPS 203/204/205, уровень 5) ---
+//
+// ML-KEM-1024: обмен ключами. Квантовая стойкость — как у AES-256.
+//   pub 1568 байт, priv 3168, шифротекст 1568, общий секрет 32.
+#define MLKEM_PUB_BYTES    1568
+#define MLKEM_PRIV_BYTES   3168
+#define MLKEM_CT_BYTES     1568
+#define MLKEM_SS_BYTES       32
+void mlkem_keypair(unsigned char pub[MLKEM_PUB_BYTES], unsigned char priv[MLKEM_PRIV_BYTES]);
+void mlkem_encaps (const unsigned char pub[MLKEM_PUB_BYTES],
+                   unsigned char ct[MLKEM_CT_BYTES], unsigned char ss[MLKEM_SS_BYTES]);
+void mlkem_decaps (const unsigned char priv[MLKEM_PRIV_BYTES],
+                   const unsigned char ct[MLKEM_CT_BYTES], unsigned char ss[MLKEM_SS_BYTES]);
+
+// ML-DSA-87: подписи на решётках. Самый быстрый пост-квантовый уровень 5.
+//   pub 2592, priv 4896, подпись до 4627 (переменной длины).
+#define MLDSA_PUB_BYTES    2592
+#define MLDSA_PRIV_BYTES   4896
+#define MLDSA_SIG_MAX      4627
+void mldsa_keypair(unsigned char pub[MLDSA_PUB_BYTES], unsigned char priv[MLDSA_PRIV_BYTES]);
+long long mldsa_sign (const unsigned char priv[MLDSA_PRIV_BYTES],
+                      const void *msg, long long msglen, unsigned char sig[MLDSA_SIG_MAX]);
+int       mldsa_verify(const unsigned char pub[MLDSA_PUB_BYTES],
+                       const void *msg, long long msglen,
+                       const unsigned char *sig, long long siglen);   // 1 = подпись верна
+
+// SLH-DSA (SPHINCS+-SHA2-256s): подписи только на хешах, без решёток и чисел.
+//   Медленный, но предельно консервативный — никакой новой математики.
+//   pub 64, priv 128, подпись 29792.
+#define SLHDSA_PUB_BYTES      64
+#define SLHDSA_PRIV_BYTES    128
+#define SLHDSA_SIG_BYTES   29792
+void slhdsa_keypair(unsigned char pub[SLHDSA_PUB_BYTES], unsigned char priv[SLHDSA_PRIV_BYTES]);
+void slhdsa_sign  (const unsigned char priv[SLHDSA_PRIV_BYTES],
+                   const void *msg, long long msglen, unsigned char sig[SLHDSA_SIG_BYTES]);
+int  slhdsa_verify(const unsigned char pub[SLHDSA_PUB_BYTES],
+                   const void *msg, long long msglen,
+                   const unsigned char sig[SLHDSA_SIG_BYTES]);   // 1 = подпись верна
+
 // --- печать этой установки (вместо DPAPI): ключ в %LOCALAPPDATA%\hcrypt\hcrypt.key ---
 long long local_seal(const void *in, long long n, void *out, long long cap);     // вернёт n + 28 или -1
 long long local_unseal(const void *in, long long n, void *out, long long cap);   // вернёт n - 28 или -1 (не этой машины и пользователя или порча)
